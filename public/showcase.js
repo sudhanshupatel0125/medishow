@@ -921,11 +921,11 @@
     const step = DEFAULT_PAGE_LIMITS[viewKey] || 36;
     const remaining = total - shown;
     return `
-      <div class="pagination-bar no-print" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:18px;padding:12px 16px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-md);">
-        <div style="font-size:0.86rem;color:var(--text-muted);">
+      <div class="pagination-bar no-print">
+        <div class="pagination-meta">
           Showing <strong>${shown}</strong> of <strong>${total}</strong> ${escapeHtml(noun)}
         </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <div class="pagination-actions">
           <button type="button" class="btn btn-sm btn-secondary" data-show-more="${escapeHtml(viewKey)}" data-step="${step}">
             Show ${Math.min(step, remaining)} More
           </button>
@@ -1067,21 +1067,21 @@
         return `
           <div class="group-card">
             <div class="group-header">
-              <div style="display:flex;align-items:center;gap:12px;">
+              <div class="group-head-main">
                 <div class="card-visual ${getCategoryClass(g.subCategoryName)}">${getCategorySvg(g.subCategoryName)}</div>
-                <div>
+                <div class="group-head-info">
                   <div class="card-badges">
                     <span class="badge badge-teal">${escapeHtml(g.subCategoryName)}</span>
                     <span class="badge badge-slate">Item ID: ${escapeHtml(g.itemId)}</span>
                     <span class="badge badge-green">${g.batches.length} Batch${g.batches.length > 1 ? "es" : ""}</span>
                   </div>
-                  <h3 style="margin:2px 0 0;font-size:1.1rem;">${escapeHtml(g.itemName)}</h3>
+                  <h3 class="group-title">${escapeHtml(g.itemName)}</h3>
                   <div class="card-sub">Manufacturer: ${escapeHtml(g.manufacturerName || "—")}</div>
                 </div>
               </div>
-              <div style="text-align:right;">
+              <div class="group-valuation">
                 <div class="metric-label">Combined Stock • Valuation</div>
-                <div class="metric-val highlight tabular" style="font-size:1.15rem;">
+                <div class="metric-val highlight tabular group-valuation-val">
                   ${g.totalQty.toLocaleString("en-IN")} Units • ${formatCurrency(g.totalMrpValue)}
                 </div>
               </div>
@@ -1102,7 +1102,7 @@
                     <div style="font-size:0.78rem;color:var(--text-subtle);">
                       Exp: ${escapeHtml(b.expiryDate || "—")} • Inv: ${escapeHtml(b.invoiceNo || "—")} • Recv ${b.receivingNo && b.receivingNo !== "0" ? "#" + escapeHtml(b.receivingNo) : "—"}
                     </div>
-                    <div style="display:flex;gap:6px;margin-top:4px;">
+                    <div class="mini-batch-actions">
                       <button type="button" class="btn btn-xs btn-primary" data-open-item="${escapeHtml(b.uid)}">Open QR &amp; Details</button>
                       <button type="button" class="btn btn-xs btn-secondary" data-download-qr="${escapeHtml(b.uid)}">QR PNG</button>
                     </div>
@@ -1343,14 +1343,14 @@
     const totalNet = invoices.reduce((s, r) => s + Number(r.netAmount || 0), 0);
 
     const headerControls = `
-      <div class="table-controls" style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-md);margin-bottom:16px;">
-        <div style="font-size:0.86rem;font-weight:600;color:var(--text);">
+      <div class="table-controls vendor-header-card">
+        <div class="vendor-summary-line">
           GST Purchase Register: <strong>${vendors.length} Vendors</strong> • <strong>${invoices.length} Invoices</strong>
-          <span style="color:var(--text-subtle);font-weight:500;margin-left:8px;">
+          <span class="vendor-summary-sub">
             (Inv: ${formatCurrency(totalInvAmt)} | Disc: ${formatCurrency(totalDisc)} | GST: ${formatCurrency(totalGst)} | Net: <strong style="color:var(--primary)">${formatCurrency(totalNet)}</strong>)
           </span>
         </div>
-        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+        <div class="vendor-controls-actions">
           <div class="view-tabs">
             <button type="button" class="view-tab ${state.vendorSubView === "grouped" ? "active" : ""}" data-vendor-subview="grouped">By Vendor (${vendors.length})</button>
             <button type="button" class="view-tab ${state.vendorSubView === "invoices" ? "active" : ""}" data-vendor-subview="invoices">All Invoices (${invoices.length})</button>
@@ -1806,9 +1806,9 @@
                 <input type="text" id="editInvDate" class="input" style="width:100%;padding:6px 8px;font-size:0.82rem;" value="${escapeHtml(item.invoiceDate)}" />
               </div>
             </div>
-            <div style="display:flex;gap:8px;margin-top:10px;align-items:center;flex-wrap:wrap;">
-              <input type="text" id="editRecvDate" class="input" style="width:130px;padding:6px 8px;font-size:0.82rem;" placeholder="ReceivingDate" value="${escapeHtml(item.receivingDate)}" />
-              <input type="text" id="editDesc" class="input" style="flex:1;min-width:160px;padding:6px 8px;font-size:0.82rem;" placeholder="Optional Item Description" value="${escapeHtml(item.itemDescription)}" />
+            <div class="edit-bottom-row">
+              <input type="text" id="editRecvDate" class="input edit-recv-input" placeholder="ReceivingDate" value="${escapeHtml(item.receivingDate)}" />
+              <input type="text" id="editDesc" class="input edit-desc-input" placeholder="Optional Item Description" value="${escapeHtml(item.itemDescription)}" />
               <button type="submit" class="btn btn-sm btn-secondary">Save</button>
             </div>
           </form>
