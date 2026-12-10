@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  const STORAGE_EDITS_KEY = "medivault_stock_edits_v4";
+  const STORAGE_EDITS_KEY = "medivault_stock_edits_v5";
   const STORAGE_BASE_URL_KEY = "medivault_qr_base_url_v1";
   const LIVE_PRODUCTION_URL = "https://medicine-puce-ten.vercel.app";
 
@@ -142,8 +142,21 @@
 
     state.items = (window.INITIAL_STOCK_DATA || []).map((row) => {
       const override = edits[row.uid] || {};
+      const packSize = Number(override.packSize) > 0 ? Number(override.packSize) : (row.packSize || 1);
+      const packMrp = Number(row.packMrp ?? row.mrp * (row.packSize || 1));
+      const packRate = Number(row.packRate ?? row.rate * (row.packSize || 1));
+      const mrp = packSize === (row.packSize || 1) ? row.mrp : Math.round((packMrp / packSize) * 10000) / 10000;
+      const rate = packSize === (row.packSize || 1) ? row.rate : Math.round((packRate / packSize) * 10000) / 10000;
+      const mrpValue = packSize === (row.packSize || 1) ? row.mrpValue : Math.round(row.availableQuantity * mrp * 100) / 100;
+
       return {
         ...row,
+        packSize,
+        packMrp,
+        packRate,
+        mrp,
+        rate,
+        mrpValue,
         expiryDate: override.expiryDate ?? row.expiryDate,
         invoiceDate: override.invoiceDate ?? row.invoiceDate,
         receivingDate: override.receivingDate ?? row.receivingDate,
@@ -539,11 +552,11 @@
     kpiGrid.innerHTML = `
       <button type="button" class="kpi-card clickable" data-eval="valuation" title="Click to view full valuation & margin breakdown">
         <div class="kpi-top-row">
-          <div class="kpi-label">Total MRP Valuation (Per Pc)</div>
+          <div class="kpi-label">Total Stock MRP Value</div>
           <span class="kpi-open-pill">Details</span>
         </div>
         <div class="kpi-value" style="color:var(--primary)">${formatCurrency(totalMrpValue)}</div>
-        <div class="kpi-sub">Purchase Cost: ${formatCurrency(totalCost)} (10-Pc Pack ÷ 10)</div>
+        <div class="kpi-sub">Trade Value: ${formatCurrency(totalCost)} • Smart Pack Size</div>
       </button>
       <button type="button" class="kpi-card clickable" data-eval="stock" title="Click to view stock & category breakdown">
         <div class="kpi-top-row">
@@ -585,17 +598,17 @@
     const marginPct = totalMrp > 0 ? ((totalMargin / totalMrp) * 100).toFixed(1) : "0.0";
 
     if (evalType === "valuation") {
-      eyebrow.textContent = "Per-Piece Financial & Valuation Evaluation (10-Pc Pack ÷ 10)";
-      title.textContent = "Per-Piece MRP Valuation, Cost & Margin Breakdown";
+      eyebrow.textContent = "Smart Pack-Adjusted Financial Valuation (÷1 / ÷10 / ÷15 / ÷30)";
+      title.textContent = "Stock MRP Value, Trade Value & Margin Breakdown";
       const sorted = [...items].sort((a, b) => b.mrpValue - a.mrpValue);
       body.innerHTML = `
         <div class="eval-summary-grid">
           <div class="eval-stat">
-            <div class="kpi-label">Total MRP Value (${totalUnits.toLocaleString("en-IN")} Pcs)</div>
+            <div class="kpi-label">Total Stock MRP Value</div>
             <div class="kpi-value" style="color:var(--primary);font-size:1.25rem;">${formatCurrency(totalMrp)}</div>
           </div>
           <div class="eval-stat">
-            <div class="kpi-label">Total Purchase Cost</div>
+            <div class="kpi-label">Total Stock Trade Value</div>
             <div class="kpi-value" style="font-size:1.25rem;">${formatCurrency(totalCost)}</div>
           </div>
           <div class="eval-stat">
@@ -603,18 +616,18 @@
             <div class="kpi-value" style="color:var(--success);font-size:1.25rem;">${formatCurrency(totalMargin)}</div>
           </div>
         </div>
-        <p class="muted-text" style="margin-bottom:10px;">Per-piece pricing applied (10-pc pack price ÷ 10). Sorted by MRP Value (${sorted.length} batches — click any row for details &amp; QR):</p>
+        <p class="muted-text" style="margin-bottom:10px;">Consumables &amp; bottles/syrups/gels/injections use 1-pc pricing (÷1); tablet/capsule strips use 10/15/30-pc conversion. Click any row to view details or adjust its Pack Size:</p>
         <div class="eval-table-wrap">
           <table class="ledger-table">
             <thead>
               <tr>
                 <th>ItemName</th>
-                <th>BatchNo</th>
+                <th>Pack</th>
                 <th class="num">Qty (Pcs)</th>
                 <th class="num">Rate / Pc</th>
                 <th class="num">MRP / Pc</th>
-                <th class="num">10-Pc MRP</th>
-                <th class="num">Cost Value</th>
+                <th class="num">Pack MRP</th>
+                <th class="num">Trade Value</th>
                 <th class="num">MRP Value</th>
                 <th class="num">Margin</th>
               </tr>
@@ -624,14 +637,15 @@
                 .map((i) => {
                   const cost = i.availableQuantity * i.rate;
                   const margin = i.mrpValue - cost;
+                  const pSize = i.packSize || 1;
                   return `
                     <tr class="eval-row-clickable" data-eval-open-item="${escapeHtml(i.uid)}">
                       <td><strong>${escapeHtml(i.itemName)}</strong></td>
-                      <td>${escapeHtml(i.batchNo)}</td>
+                      <td><span class="badge ${pSize === 1 ? "badge-blue" : "badge-slate"}">${pSize} pc${pSize > 1 ? "s" : ""}</span></td>
                       <td class="num">${i.availableQuantity}</td>
                       <td class="num">${formatCurrency(i.rate)}</td>
                       <td class="num">${formatCurrency(i.mrp)}</td>
-                      <td class="num" style="color:var(--text-subtle);">${formatCurrency(i.packMrp ?? i.mrp * 10)}</td>
+                      <td class="num" style="color:var(--text-subtle);">${formatCurrency(i.packMrp ?? i.mrp * pSize)}</td>
                       <td class="num">${formatCurrency(cost)}</td>
                       <td class="num"><strong>${formatCurrency(i.mrpValue)}</strong></td>
                       <td class="num" style="color:var(--success);font-weight:700;">+${formatCurrency(margin)}</td>
@@ -1717,15 +1731,16 @@
             <span class="badge ${item.availableQuantity <= 5 ? "badge-amber" : "badge-green"}">Available Qty: ${item.availableQuantity}</span>
             <span class="badge badge-slate">Item ID: ${escapeHtml(item.itemId)}</span>
             <span class="badge badge-blue">Batch: ${escapeHtml(item.batchNo)}</span>
+            <span class="badge badge-slate">Pack: ${item.packSize || 1} pc${(item.packSize || 1) > 1 ? "s" : ""}</span>
           </div>
 
           <div class="detail-kv-grid">
             <div class="detail-kv-item">
-              <div class="spec-k">MRP / Piece (10-Pc: ${formatCurrency(item.packMrp ?? item.mrp * 10)})</div>
+              <div class="spec-k">MRP / Piece (${item.packSize || 1}-Pc Pack: ${formatCurrency(item.packMrp ?? item.mrp)})</div>
               <div class="metric-val">${formatCurrency(item.mrp)}</div>
             </div>
             <div class="detail-kv-item">
-              <div class="spec-k">Pur. Rate / Piece (10-Pc: ${formatCurrency(item.packRate ?? item.rate * 10)})</div>
+              <div class="spec-k">Trade Rate / Piece (${item.packSize || 1}-Pc Pack: ${formatCurrency(item.packRate ?? item.rate)})</div>
               <div class="metric-val">${formatCurrency(item.rate)}</div>
             </div>
             <div class="detail-kv-item">
@@ -1733,7 +1748,7 @@
               <div class="metric-val highlight">${formatCurrency(item.mrpValue)}</div>
             </div>
             <div class="detail-kv-item">
-              <div class="spec-k">Total Cost / Margin per Pc</div>
+              <div class="spec-k">Total Trade Cost / Margin per Pc</div>
               <div class="metric-val">${formatCurrency(purchaseCost)} <span style="font-size:0.75rem;color:var(--success)">(+${formatCurrency(marginPerUnit)}/pc)</span></div>
             </div>
             <div class="detail-kv-item">
@@ -1768,9 +1783,20 @@
 
           <form class="detail-edit-box" id="detailEditForm">
             <div style="font-size:0.8rem;font-weight:700;color:var(--text);">
-              Update Truncated Dates / Description (Saved in browser)
+              Adjust Pack Size / Dates / Description (Saved in browser)
             </div>
             <div class="edit-row">
+              <div>
+                <label class="field-label" for="editPackSize">PackSize (Divisor)</label>
+                <select id="editPackSize" class="select" style="width:100%;padding:6px 8px;font-size:0.82rem;">
+                  ${[1, 10, 15, 20, 30]
+                    .map(
+                      (n) =>
+                        `<option value="${n}" ${(item.packSize || 1) === n ? "selected" : ""}>${n} pc${n > 1 ? "s" : ""} per pack</option>`
+                    )
+                    .join("")}
+                </select>
+              </div>
               <div>
                 <label class="field-label" for="editExpiry">ExpiryDate</label>
                 <input type="text" id="editExpiry" class="input" style="width:100%;padding:6px 8px;font-size:0.82rem;" value="${escapeHtml(item.expiryDate)}" />
@@ -1779,13 +1805,10 @@
                 <label class="field-label" for="editInvDate">InvoiceDate</label>
                 <input type="text" id="editInvDate" class="input" style="width:100%;padding:6px 8px;font-size:0.82rem;" value="${escapeHtml(item.invoiceDate)}" />
               </div>
-              <div>
-                <label class="field-label" for="editRecvDate">ReceivingDate</label>
-                <input type="text" id="editRecvDate" class="input" style="width:100%;padding:6px 8px;font-size:0.82rem;" value="${escapeHtml(item.receivingDate)}" />
-              </div>
             </div>
-            <div style="display:flex;gap:8px;margin-top:10px;align-items:center;">
-              <input type="text" id="editDesc" class="input" style="flex:1;padding:6px 8px;font-size:0.82rem;" placeholder="Optional Item Description" value="${escapeHtml(item.itemDescription)}" />
+            <div style="display:flex;gap:8px;margin-top:10px;align-items:center;flex-wrap:wrap;">
+              <input type="text" id="editRecvDate" class="input" style="width:130px;padding:6px 8px;font-size:0.82rem;" placeholder="ReceivingDate" value="${escapeHtml(item.receivingDate)}" />
+              <input type="text" id="editDesc" class="input" style="flex:1;min-width:160px;padding:6px 8px;font-size:0.82rem;" placeholder="Optional Item Description" value="${escapeHtml(item.itemDescription)}" />
               <button type="submit" class="btn btn-sm btn-secondary">Save</button>
             </div>
           </form>
@@ -1822,7 +1845,7 @@
       downloadQrPng(itemUrl, `QR-${item.itemId}-${item.batchNo}.png`, [
         item.itemName,
         `ID: ${item.itemId} | Batch: ${item.batchNo} | Qty: ${item.availableQuantity}`,
-        `MRP: ${formatCurrency(item.mrp)} | Vendor: ${item.vendorName}`
+        `MRP: ${formatCurrency(item.mrp)} | Vendor: ${item.vendorName || "Direct"}`
       ]);
     });
 
@@ -1842,12 +1865,13 @@
     document.getElementById("detailEditForm").addEventListener("submit", (e) => {
       e.preventDefault();
       saveItemEdit(item.uid, {
-        expiryDate: document.getElementById("editExpiry").value.trim() || "########",
-        invoiceDate: document.getElementById("editInvDate").value.trim() || "########",
-        receivingDate: document.getElementById("editRecvDate").value.trim() || "########",
+        packSize: Number(document.getElementById("editPackSize").value) || item.packSize || 1,
+        expiryDate: document.getElementById("editExpiry").value.trim() || item.expiryDate,
+        invoiceDate: document.getElementById("editInvDate").value.trim(),
+        receivingDate: document.getElementById("editRecvDate").value.trim(),
         itemDescription: document.getElementById("editDesc").value.trim()
       });
-      showToast("Batch details updated locally");
+      showToast("Batch details & pack size updated locally");
     });
 
     if (shouldOpen) {
@@ -2113,8 +2137,9 @@
       "MRP_PerPc",
       "Rate_PerPc",
       "MRPValue_PerPc",
-      "PackMRP_10Pc",
-      "PackRate_10Pc",
+      "PackSize",
+      "PackMRP",
+      "PackRate",
       "ExpiryDate",
       "CategoryName",
       "SubCategoryName",
@@ -2148,8 +2173,9 @@
         i.mrp,
         i.rate,
         i.mrpValue,
-        i.packMrp ?? i.mrp * 10,
-        i.packRate ?? i.rate * 10,
+        i.packSize || 1,
+        i.packMrp ?? i.mrp,
+        i.packRate ?? i.rate,
         i.expiryDate,
         i.categoryName,
         i.subCategoryName,
