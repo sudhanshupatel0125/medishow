@@ -2,10 +2,9 @@
   "name": "medical-stock-qr-showcase",
   "version": "1.0.0",
   "description": "Medical Stock Report Showcase Website with QR Code Deep-Linking, Scanner, and Printable QR Labels",
-  "main": "server.js",
   "scripts": {
-    "start": "node server.js",
-    "dev": "node server.js"
+    "start": "node scripts/dev-server.js",
+    "dev": "node scripts/dev-server.js"
   },
   "keywords": [],
   "author": "",

@@ -234,7 +234,9 @@
   }
 
   async function detectNetworkInfo() {
-    if (window.location.protocol === "file:") {
+    const host = window.location.hostname;
+    const isLocal = host === "localhost" || host === "127.0.0.1";
+    if (window.location.protocol === "file:" || !isLocal) {
       updateQrBanner();
       return;
     }
