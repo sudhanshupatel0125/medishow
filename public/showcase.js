@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  const STORAGE_EDITS_KEY = "medivault_stock_edits_v1";
+  const STORAGE_EDITS_KEY = "medivault_stock_edits_v2";
   const STORAGE_BASE_URL_KEY = "medivault_qr_base_url_v1";
   const LIVE_PRODUCTION_URL = "https://medicine-puce-ten.vercel.app";
 
@@ -39,6 +39,24 @@
       minimumFractionDigits: 2,
       maximumFractionDigits: 2
     });
+  }
+
+  function parseDdMmYyyy(val) {
+    const m = String(val || "").trim().match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+    if (!m) return Number.MAX_SAFE_INTEGER;
+    return new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1])).getTime();
+  }
+
+  function findItemByUidOrAlias(uid) {
+    const lower = String(uid || "").trim().toLowerCase();
+    if (!lower) return null;
+    return (
+      state.items.find((i) => i.uid.toLowerCase() === lower) ||
+      state.items.find(
+        (i) => Array.isArray(i.legacyUids) && i.legacyUids.some((a) => a.toLowerCase() === lower)
+      ) ||
+      null
+    );
   }
 
   function isTruncated(val) {
@@ -390,6 +408,8 @@
       list = [...list].sort((a, b) => a.availableQuantity - b.availableQuantity);
     } else if (sortMode === "qtyDesc") {
       list = [...list].sort((a, b) => b.availableQuantity - a.availableQuantity);
+    } else if (sortMode === "expiryAsc") {
+      list = [...list].sort((a, b) => parseDdMmYyyy(a.expiryDate) - parseDdMmYyyy(b.expiryDate));
     } else if (sortMode === "nameAsc") {
       list = [...list].sort((a, b) => a.itemName.localeCompare(b.itemName));
     }
@@ -413,27 +433,336 @@
 
     const kpiGrid = document.getElementById("kpiGrid");
     kpiGrid.innerHTML = `
-      <div class="kpi-card">
-        <div class="kpi-label">Total MRP Valuation</div>
+      <button type="button" class="kpi-card clickable" data-eval="valuation" title="Click to view full valuation & margin breakdown">
+        <div class="kpi-top-row">
+          <div class="kpi-label">Total MRP Valuation</div>
+          <span class="kpi-open-pill">Details</span>
+        </div>
         <div class="kpi-value" style="color:var(--primary)">${formatCurrency(totalMrpValue)}</div>
         <div class="kpi-sub">Purchase Cost: ${formatCurrency(totalCost)}</div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-label">Available Stock</div>
+      </button>
+      <button type="button" class="kpi-card clickable" data-eval="stock" title="Click to view stock & category breakdown">
+        <div class="kpi-top-row">
+          <div class="kpi-label">Available Stock</div>
+          <span class="kpi-open-pill">Details</span>
+        </div>
         <div class="kpi-value">${totalUnits} Units</div>
         <div class="kpi-sub">${items.length} Batches • ${uniqueIds} Unique Items</div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-label">Suppliers &amp; Role</div>
+      </button>
+      <button type="button" class="kpi-card clickable" data-eval="vendors" title="Click to view vendor & invoice breakdown">
+        <div class="kpi-top-row">
+          <div class="kpi-label">Suppliers &amp; Role</div>
+          <span class="kpi-open-pill">Details</span>
+        </div>
         <div class="kpi-value">${uniqueVendors} Vendors</div>
         <div class="kpi-sub">Pharmacy • General Store Items</div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-label">Stock Health</div>
+      </button>
+      <button type="button" class="kpi-card clickable" data-eval="health" title="Click to view low stock & expiry timeline">
+        <div class="kpi-top-row">
+          <div class="kpi-label">Stock Health</div>
+          <span class="kpi-open-pill">Details</span>
+        </div>
         <div class="kpi-value">${lowStockCount === 0 ? "Optimal" : `${lowStockCount} Low Qty`}</div>
         <div class="kpi-sub">${lowStockCount > 0 ? "Batch with ≤ 5 units flagged" : "All visible batches > 5 units"}</div>
-      </div>
+      </button>
     `;
+  }
+
+  function openEvaluationModal(evalType) {
+    const items = state.filteredItems;
+    const eyebrow = document.getElementById("evalModalEyebrow");
+    const title = document.getElementById("evalModalTitle");
+    const body = document.getElementById("evalModalBody");
+
+    const totalUnits = items.reduce((s, i) => s + Number(i.availableQuantity || 0), 0);
+    const totalMrp = items.reduce((s, i) => s + Number(i.mrpValue || 0), 0);
+    const totalCost = items.reduce((s, i) => s + Number(i.availableQuantity || 0) * Number(i.rate || 0), 0);
+    const totalMargin = totalMrp - totalCost;
+    const marginPct = totalMrp > 0 ? ((totalMargin / totalMrp) * 100).toFixed(1) : "0.0";
+
+    if (evalType === "valuation") {
+      eyebrow.textContent = "Financial & Valuation Evaluation";
+      title.textContent = "MRP Valuation, Cost & Margin Breakdown";
+      const sorted = [...items].sort((a, b) => b.mrpValue - a.mrpValue);
+      body.innerHTML = `
+        <div class="eval-summary-grid">
+          <div class="eval-stat">
+            <div class="kpi-label">Total MRP Value</div>
+            <div class="kpi-value" style="color:var(--primary);font-size:1.25rem;">${formatCurrency(totalMrp)}</div>
+          </div>
+          <div class="eval-stat">
+            <div class="kpi-label">Total Purchase Cost</div>
+            <div class="kpi-value" style="font-size:1.25rem;">${formatCurrency(totalCost)}</div>
+          </div>
+          <div class="eval-stat">
+            <div class="kpi-label">Gross Margin (${marginPct}%)</div>
+            <div class="kpi-value" style="color:var(--success);font-size:1.25rem;">${formatCurrency(totalMargin)}</div>
+          </div>
+        </div>
+        <p class="muted-text" style="margin-bottom:10px;">Click any row below to open its full medicine showcase &amp; QR code:</p>
+        <div class="eval-table-wrap">
+          <table class="ledger-table">
+            <thead>
+              <tr>
+                <th>ItemName</th>
+                <th>BatchNo</th>
+                <th class="num">Qty</th>
+                <th class="num">Rate</th>
+                <th class="num">MRP</th>
+                <th class="num">Cost Value</th>
+                <th class="num">MRP Value</th>
+                <th class="num">Margin</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${sorted
+                .map((i) => {
+                  const cost = i.availableQuantity * i.rate;
+                  const margin = i.mrpValue - cost;
+                  return `
+                    <tr class="eval-row-clickable" data-eval-open-item="${escapeHtml(i.uid)}">
+                      <td><strong>${escapeHtml(i.itemName)}</strong></td>
+                      <td>${escapeHtml(i.batchNo)}</td>
+                      <td class="num">${i.availableQuantity}</td>
+                      <td class="num">${formatCurrency(i.rate)}</td>
+                      <td class="num">${formatCurrency(i.mrp)}</td>
+                      <td class="num">${formatCurrency(cost)}</td>
+                      <td class="num"><strong>${formatCurrency(i.mrpValue)}</strong></td>
+                      <td class="num" style="color:var(--success);font-weight:700;">+${formatCurrency(margin)}</td>
+                    </tr>
+                  `;
+                })
+                .join("")}
+            </tbody>
+          </table>
+        </div>
+      `;
+    } else if (evalType === "stock") {
+      eyebrow.textContent = "Inventory & Category Evaluation";
+      title.textContent = "Available Stock by Category & Batch";
+      const bySubCat = new Map();
+      items.forEach((i) => {
+        const key = i.subCategoryName.toUpperCase();
+        if (!bySubCat.has(key)) bySubCat.set(key, { name: key, batches: 0, units: 0, mrpValue: 0 });
+        const entry = bySubCat.get(key);
+        entry.batches += 1;
+        entry.units += Number(i.availableQuantity || 0);
+        entry.mrpValue += Number(i.mrpValue || 0);
+      });
+
+      body.innerHTML = `
+        <div class="eval-summary-grid">
+          <div class="eval-stat">
+            <div class="kpi-label">Total Units</div>
+            <div class="kpi-value" style="font-size:1.25rem;">${totalUnits} Units</div>
+          </div>
+          <div class="eval-stat">
+            <div class="kpi-label">Unique Products / Batches</div>
+            <div class="kpi-value" style="font-size:1.25rem;">${new Set(items.map((i) => i.itemId)).size} / ${items.length}</div>
+          </div>
+          <div class="eval-stat">
+            <div class="kpi-label">Sub-Categories</div>
+            <div class="kpi-value" style="font-size:1.25rem;">${bySubCat.size}</div>
+          </div>
+        </div>
+        <div class="eval-table-wrap" style="margin-bottom:16px;">
+          <table class="ledger-table">
+            <thead>
+              <tr>
+                <th>SubCategoryName</th>
+                <th class="num">Batches</th>
+                <th class="num">Total Units</th>
+                <th class="num">MRP Valuation</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${Array.from(bySubCat.values())
+                .map(
+                  (c) => `
+                  <tr>
+                    <td><span class="badge badge-teal">${escapeHtml(c.name)}</span></td>
+                    <td class="num">${c.batches}</td>
+                    <td class="num"><strong>${c.units}</strong></td>
+                    <td class="num"><strong>${formatCurrency(c.mrpValue)}</strong></td>
+                  </tr>
+                `
+                )
+                .join("")}
+            </tbody>
+          </table>
+        </div>
+        <p class="muted-text" style="margin-bottom:10px;">Click any batch below to open its full details &amp; QR code:</p>
+        <div class="eval-table-wrap">
+          <table class="ledger-table">
+            <thead>
+              <tr>
+                <th>ItemId</th>
+                <th>ItemName</th>
+                <th>BatchNo</th>
+                <th class="num">AvailableQty</th>
+                <th>ExpiryDate</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${items
+                .map(
+                  (i) => `
+                  <tr class="eval-row-clickable" data-eval-open-item="${escapeHtml(i.uid)}">
+                    <td>${escapeHtml(i.itemId)}</td>
+                    <td><strong>${escapeHtml(i.itemName)}</strong></td>
+                    <td>${escapeHtml(i.batchNo)}</td>
+                    <td class="num"><strong>${i.availableQuantity}</strong></td>
+                    <td>${escapeHtml(i.expiryDate)}</td>
+                  </tr>
+                `
+                )
+                .join("")}
+            </tbody>
+          </table>
+        </div>
+      `;
+    } else if (evalType === "vendors") {
+      eyebrow.textContent = "Supplier & Receiving Evaluation";
+      title.textContent = "Vendors, Invoices & Receiving Dates";
+      const byVendor = new Map();
+      items.forEach((i) => {
+        if (!byVendor.has(i.vendorId)) {
+          byVendor.set(i.vendorId, {
+            vendorId: i.vendorId,
+            vendorName: i.vendorName,
+            batches: 0,
+            units: 0,
+            mrpValue: 0,
+            invoices: new Set()
+          });
+        }
+        const v = byVendor.get(i.vendorId);
+        v.batches += 1;
+        v.units += Number(i.availableQuantity || 0);
+        v.mrpValue += Number(i.mrpValue || 0);
+        v.invoices.add(i.invoiceNo);
+      });
+
+      body.innerHTML = `
+        <div class="eval-table-wrap" style="margin-bottom:16px;">
+          <table class="ledger-table">
+            <thead>
+              <tr>
+                <th>VendorId</th>
+                <th>VendorName</th>
+                <th class="num">Batches</th>
+                <th class="num">Units</th>
+                <th class="num">MRP Value</th>
+                <th>Invoices</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${Array.from(byVendor.values())
+                .map(
+                  (v) => `
+                  <tr>
+                    <td><strong>${escapeHtml(v.vendorId)}</strong></td>
+                    <td><strong>${escapeHtml(v.vendorName)}</strong></td>
+                    <td class="num">${v.batches}</td>
+                    <td class="num">${v.units}</td>
+                    <td class="num"><strong>${formatCurrency(v.mrpValue)}</strong></td>
+                    <td>${escapeHtml(Array.from(v.invoices).join(", "))}</td>
+                  </tr>
+                `
+                )
+                .join("")}
+            </tbody>
+          </table>
+        </div>
+        <p class="muted-text" style="margin-bottom:10px;">Invoice &amp; Receiving Ledger (click any row for batch details &amp; QR):</p>
+        <div class="eval-table-wrap">
+          <table class="ledger-table">
+            <thead>
+              <tr>
+                <th>InvoiceNo</th>
+                <th>ReceivingNo</th>
+                <th>InvoiceDate</th>
+                <th>ReceivingDate</th>
+                <th>ItemName</th>
+                <th>VendorName</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${items
+                .map(
+                  (i) => `
+                  <tr class="eval-row-clickable" data-eval-open-item="${escapeHtml(i.uid)}">
+                    <td><strong>${escapeHtml(i.invoiceNo)}</strong></td>
+                    <td>#${escapeHtml(i.receivingNo)}</td>
+                    <td>${escapeHtml(i.invoiceDate)}</td>
+                    <td>${escapeHtml(i.receivingDate)}</td>
+                    <td>${escapeHtml(i.itemName)}</td>
+                    <td>${escapeHtml(i.vendorName)}</td>
+                  </tr>
+                `
+                )
+                .join("")}
+            </tbody>
+          </table>
+        </div>
+      `;
+    } else {
+      eyebrow.textContent = "Stock Health & Expiry Monitor";
+      title.textContent = "Low Stock Alerts & Expiry Timeline";
+      const byExpiry = [...items].sort((a, b) => parseDdMmYyyy(a.expiryDate) - parseDdMmYyyy(b.expiryDate));
+      const lowBatches = items.filter((i) => i.availableQuantity <= 5);
+
+      body.innerHTML = `
+        <div class="eval-summary-grid">
+          <div class="eval-stat">
+            <div class="kpi-label">Low Qty Batches (≤ 5)</div>
+            <div class="kpi-value" style="color:${lowBatches.length ? "var(--warning)" : "var(--success)"};font-size:1.25rem;">${lowBatches.length}</div>
+          </div>
+          <div class="eval-stat">
+            <div class="kpi-label">Nearest Expiry</div>
+            <div class="kpi-value" style="font-size:1.25rem;">${escapeHtml(byExpiry[0]?.expiryDate || "—")}</div>
+          </div>
+          <div class="eval-stat">
+            <div class="kpi-label">Farthest Expiry</div>
+            <div class="kpi-value" style="font-size:1.25rem;">${escapeHtml(byExpiry[byExpiry.length - 1]?.expiryDate || "—")}</div>
+          </div>
+        </div>
+        <p class="muted-text" style="margin-bottom:10px;">Sorted by nearest Expiry Date (click any batch to inspect &amp; scan QR):</p>
+        <div class="eval-table-wrap">
+          <table class="ledger-table">
+            <thead>
+              <tr>
+                <th>Status</th>
+                <th>ExpiryDate</th>
+                <th>ItemName</th>
+                <th>BatchNo</th>
+                <th class="num">AvailableQty</th>
+                <th class="num">MRPValue</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${byExpiry
+                .map((i) => {
+                  const isLow = i.availableQuantity <= 5;
+                  return `
+                    <tr class="eval-row-clickable" data-eval-open-item="${escapeHtml(i.uid)}">
+                      <td><span class="badge ${isLow ? "badge-amber" : "badge-green"}">${isLow ? "Low Stock" : "Healthy"}</span></td>
+                      <td><strong>${escapeHtml(i.expiryDate)}</strong></td>
+                      <td><strong>${escapeHtml(i.itemName)}</strong></td>
+                      <td>${escapeHtml(i.batchNo)}</td>
+                      <td class="num"><strong>${i.availableQuantity}</strong></td>
+                      <td class="num">${formatCurrency(i.mrpValue)}</td>
+                    </tr>
+                  `;
+                })
+                .join("")}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    openModal("evalModal");
   }
 
   function renderCardsView(items) {
@@ -982,12 +1311,12 @@
       const parsed = new URL(text);
       const qUid = parsed.searchParams.get("item");
       if (qUid) {
-        const found = state.items.find((i) => i.uid.toLowerCase() === qUid.toLowerCase());
+        const found = findItemByUidOrAlias(qUid);
         if (found) return { type: "item", item: found };
       }
       if (parsed.hash && parsed.hash.includes("item=")) {
         const hashUid = new URLSearchParams(parsed.hash.replace(/^#/, "")).get("item");
-        const found = state.items.find((i) => i.uid.toLowerCase() === (hashUid || "").toLowerCase());
+        const found = findItemByUidOrAlias(hashUid);
         if (found) return { type: "item", item: found };
       }
       // If QR points to main showcase URL
@@ -1001,7 +1330,7 @@
     const matchQuery = text.match(/item=([^&\s]+)/i);
     if (matchQuery) {
       const uid = decodeURIComponent(matchQuery[1]);
-      const found = state.items.find((i) => i.uid.toLowerCase() === uid.toLowerCase());
+      const found = findItemByUidOrAlias(uid);
       if (found) return { type: "item", item: found };
     }
 
@@ -1252,7 +1581,7 @@
     const params = new URLSearchParams(window.location.search);
     const uid = params.get("item");
     if (uid) {
-      const found = state.items.find((i) => i.uid.toLowerCase() === uid.toLowerCase());
+      const found = findItemByUidOrAlias(uid);
       if (found) {
         renderDetailModal(found, true);
         return;
@@ -1266,7 +1595,7 @@
     }
     if (window.location.hash && window.location.hash.includes("item=")) {
       const hashUid = new URLSearchParams(window.location.hash.replace(/^#/, "")).get("item");
-      const found = state.items.find((i) => i.uid.toLowerCase() === (hashUid || "").toLowerCase());
+      const found = findItemByUidOrAlias(hashUid);
       if (found) {
         renderDetailModal(found, true);
       }
@@ -1276,6 +1605,23 @@
   // ---------- Event Wiring ----------
 
   function bindEvents() {
+    document.getElementById("kpiGrid").addEventListener("click", (e) => {
+      const card = e.target.closest("[data-eval]");
+      if (card) {
+        openEvaluationModal(card.dataset.eval);
+      }
+    });
+
+    document.getElementById("evalModalBody").addEventListener("click", (e) => {
+      const row = e.target.closest("[data-eval-open-item]");
+      if (!row) return;
+      const item = findItemByUidOrAlias(row.dataset.evalOpenItem);
+      if (item) {
+        closeModal("evalModal");
+        renderDetailModal(item, true);
+      }
+    });
+
     document.getElementById("brandHome").addEventListener("click", () => {
       state.view = "cards";
       state.search = "";

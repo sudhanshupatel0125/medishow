@@ -150,6 +150,7 @@
               <option value="mrpDesc">Unit MRP: High to Low</option>
               <option value="qtyAsc">Available Qty: Low to High</option>
               <option value="qtyDesc">Available Qty: High to Low</option>
+              <option value="expiryAsc">Expiry Date: Nearest First</option>
               <option value="nameAsc">Item Name: A–Z</option>
             </select>
           </div>
@@ -210,6 +211,24 @@
         </button>
       </div>
       <div class="modal-body" id="detailModalBody">
+        <!-- Populated dynamically -->
+      </div>
+    </div>
+  </div>
+
+  <!-- Evaluation & Analytics Breakdown Modal -->
+  <div class="modal-backdrop hidden no-print" id="evalModal" role="dialog" aria-modal="true" aria-labelledby="evalModalTitle">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <div>
+          <span class="modal-eyebrow" id="evalModalEyebrow">Stock Evaluation Details</span>
+          <h2 id="evalModalTitle">Evaluation Breakdown</h2>
+        </div>
+        <button type="button" class="icon-close" data-close-modal="evalModal" aria-label="Close evaluation details">
+          &times;
+        </button>
+      </div>
+      <div class="modal-body" id="evalModalBody">
         <!-- Populated dynamically -->
       </div>
     </div>

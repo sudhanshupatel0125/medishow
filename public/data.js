@@ -1,20 +1,21 @@
 /**
- * Consolidated Medical Stock Report Dataset
- * Merged across all 3 horizontal pages of the source stock report PDF.
+ * Consolidated Medical Stock & General Store Report Dataset
+ * Merged from Screenshot 1 (Columns A-J: Medical Stock) & Screenshot 2 (Columns K-T: General Store / Vendor / Dates).
  */
 window.INITIAL_STOCK_DATA = [
   {
-    uid: "74026-457E08-8",
+    uid: "74026-457241114-8",
+    legacyUids: ["74026-457E08-8"],
     reportType: "Medical Stock Reports",
     vendorId: "47",
     itemId: "74026",
     itemName: "GLOSTAR 12.5CM*3.6CM BLUE",
-    batchNo: "4.57E+08",
+    batchNo: "457241114",
     availableQuantity: 3,
     mrp: 1490.63,
     rate: 230,
     mrpValue: 4471.89,
-    expiryDate: "########",
+    expiryDate: "01-10-2027",
     categoryName: "General Store Items",
     subCategoryName: "FIBRE CAST",
     manufacturerName: "GLOMADE",
@@ -22,22 +23,23 @@ window.INITIAL_STOCK_DATA = [
     receivingNo: "8",
     invoiceNo: "S000661",
     vendorName: "ASHOKA MEDICAL AND SURGICAL AGENCY",
-    invoiceDate: "########",
-    receivingDate: "########",
+    invoiceDate: "10-04-2026",
+    receivingDate: "10-04-2026",
     roleName: "Pharmacy"
   },
   {
-    uid: "74026-457E08-9",
+    uid: "74026-457241114-9",
+    legacyUids: ["74026-457E08-9"],
     reportType: "Medical Stock Reports",
     vendorId: "47",
     itemId: "74026",
     itemName: "GLOSTAR 12.5CM*3.6CM BLUE",
-    batchNo: "4.57E+08",
+    batchNo: "457241114",
     availableQuantity: 10,
     mrp: 1490.63,
     rate: 230,
     mrpValue: 14906.3,
-    expiryDate: "########",
+    expiryDate: "01-10-2027",
     categoryName: "General Store Items",
     subCategoryName: "FIBRE CAST",
     manufacturerName: "GLOMADE",
@@ -45,22 +47,23 @@ window.INITIAL_STOCK_DATA = [
     receivingNo: "9",
     invoiceNo: "AMS000003",
     vendorName: "ASHOKA MEDICAL AND SURGICAL AGENCY",
-    invoiceDate: "########",
-    receivingDate: "########",
+    invoiceDate: "10-04-2026",
+    receivingDate: "10-04-2026",
     roleName: "Pharmacy"
   },
   {
-    uid: "74027-492E08-8",
+    uid: "74027-492250626-8",
+    legacyUids: ["74027-492E08-8"],
     reportType: "Medical Stock Reports",
     vendorId: "47",
     itemId: "74027",
     itemName: "GLOSTAR 7.5 CM *3.6 CM BLUE",
-    batchNo: "4.92E+08",
+    batchNo: "492250626",
     availableQuantity: 10,
     mrp: 956.25,
     rate: 200,
     mrpValue: 9562.5,
-    expiryDate: "1/5/2028",
+    expiryDate: "01-05-2028",
     categoryName: "General Store Items",
     subCategoryName: "FIBRE CAST",
     manufacturerName: "GLOMADE",
@@ -68,8 +71,8 @@ window.INITIAL_STOCK_DATA = [
     receivingNo: "8",
     invoiceNo: "S000661",
     vendorName: "ASHOKA MEDICAL AND SURGICAL AGENCY",
-    invoiceDate: "########",
-    receivingDate: "########",
+    invoiceDate: "10-04-2026",
+    receivingDate: "10-04-2026",
     roleName: "Pharmacy"
   },
   {
@@ -83,7 +86,7 @@ window.INITIAL_STOCK_DATA = [
     mrp: 230,
     rate: 55,
     mrpValue: 2070,
-    expiryDate: "1/8/2028",
+    expiryDate: "01-08-2028",
     categoryName: "General Store Items",
     subCategoryName: "pop",
     manufacturerName: "GLOMADE",
@@ -91,8 +94,8 @@ window.INITIAL_STOCK_DATA = [
     receivingNo: "7",
     invoiceNo: "S000513",
     vendorName: "ASHOKA MEDICAL AND SURGICAL AGENCY",
-    invoiceDate: "########",
-    receivingDate: "########",
+    invoiceDate: "10-04-2026",
+    receivingDate: "10-04-2026",
     roleName: "Pharmacy"
   },
   {
@@ -106,7 +109,7 @@ window.INITIAL_STOCK_DATA = [
     mrp: 192.19,
     rate: 67,
     mrpValue: 1345.33,
-    expiryDate: "########",
+    expiryDate: "01-12-2029",
     categoryName: "General Store Items",
     subCategoryName: "SURGICAL",
     manufacturerName: "SHANTI",
@@ -114,8 +117,8 @@ window.INITIAL_STOCK_DATA = [
     receivingNo: "2",
     invoiceNo: "DEMO Testing",
     vendorName: "ADVIKA ENTERPRICES",
-    invoiceDate: "2/6/2025",
-    receivingDate: "2/6/2025",
+    invoiceDate: "02-06-2025",
+    receivingDate: "02-06-2025",
     roleName: "Pharmacy"
   },
   {
@@ -129,7 +132,7 @@ window.INITIAL_STOCK_DATA = [
     mrp: 210.94,
     rate: 35,
     mrpValue: 2109.4,
-    expiryDate: "1/1/2030",
+    expiryDate: "01-01-2030",
     categoryName: "General Store Items",
     subCategoryName: "COTTON ROLE",
     manufacturerName: "GLOMADE",
@@ -137,8 +140,8 @@ window.INITIAL_STOCK_DATA = [
     receivingNo: "6",
     invoiceNo: "S000418",
     vendorName: "ASHOKA MEDICAL AND SURGICAL AGENCY",
-    invoiceDate: "########",
-    receivingDate: "########",
+    invoiceDate: "10-04-2026",
+    receivingDate: "10-04-2026",
     roleName: "Pharmacy"
   },
   {
@@ -152,7 +155,7 @@ window.INITIAL_STOCK_DATA = [
     mrp: 210.94,
     rate: 35,
     mrpValue: 2109.4,
-    expiryDate: "1/2/2030",
+    expiryDate: "01-02-2030",
     categoryName: "General Store Items",
     subCategoryName: "COTTON ROLE",
     manufacturerName: "GLOMADE",
@@ -160,8 +163,8 @@ window.INITIAL_STOCK_DATA = [
     receivingNo: "6",
     invoiceNo: "S000418",
     vendorName: "ASHOKA MEDICAL AND SURGICAL AGENCY",
-    invoiceDate: "########",
-    receivingDate: "########",
+    invoiceDate: "10-04-2026",
+    receivingDate: "10-04-2026",
     roleName: "Pharmacy"
   },
   {
@@ -175,7 +178,7 @@ window.INITIAL_STOCK_DATA = [
     mrp: 212,
     rate: 35,
     mrpValue: 2120,
-    expiryDate: "1/8/2030",
+    expiryDate: "01-08-2030",
     categoryName: "General Store Items",
     subCategoryName: "COTTON ROLE",
     manufacturerName: "GLOMADE",
@@ -183,8 +186,8 @@ window.INITIAL_STOCK_DATA = [
     receivingNo: "8",
     invoiceNo: "S000661",
     vendorName: "ASHOKA MEDICAL AND SURGICAL AGENCY",
-    invoiceDate: "########",
-    receivingDate: "########",
+    invoiceDate: "10-04-2026",
+    receivingDate: "10-04-2026",
     roleName: "Pharmacy"
   }
 ];
