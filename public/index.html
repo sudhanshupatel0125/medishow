@@ -99,10 +99,10 @@
       <section class="hero-section no-print">
         <div class="hero-header">
           <div>
-            <span class="eyebrow">Consolidated 3-Page Stock Report • General Store Items</span>
+            <span class="eyebrow">Medical Stock Reports • Medical Store Items • Pharmacy</span>
             <h1>Pharmacy Inventory &amp; QR Showcase</h1>
             <p class="hero-desc">
-              Every batch from the Medical Stock Report unified into one searchable showcase. Scan any item's QR code to open its verified stock sheet directly on mobile or desktop.
+              Complete Medical Store inventory (301 batches across 265 medicines &amp; consumables) unified into one searchable showcase. Scan any item's QR code to open its verified stock sheet directly.
             </p>
           </div>
           <div class="hero-actions-right">
@@ -134,7 +134,7 @@
               type="search"
               id="searchInput"
               class="search-input"
-              placeholder="Search Item, Batch, Vendor, GSTIN (09...), or Invoice..."
+              placeholder="Search Medicine, Item ID (72376), Batch, Mfr, Vendor, GSTIN, Invoice..."
               autocomplete="off"
             />
           </div>
@@ -159,13 +159,13 @@
             <button type="button" class="view-tab active" data-view="cards" role="tab" aria-selected="true">
               Showcase Cards
             </button>
-            <button type="button" class="view-tab" data-view="grouped" role="tab" aria-selected="false">
-              By Product (5)
+            <button type="button" class="view-tab" data-view="grouped" id="tabGroupedBtn" role="tab" aria-selected="false">
+              By Product (265)
             </button>
             <button type="button" class="view-tab" data-view="table" role="tab" aria-selected="false">
               Full Ledger (20 Cols)
             </button>
-            <button type="button" class="view-tab" data-view="vendors" role="tab" aria-selected="false">
+            <button type="button" class="view-tab" data-view="vendors" id="tabVendorsBtn" role="tab" aria-selected="false">
               Vendors &amp; GST (19)
             </button>
             <button type="button" class="view-tab" data-view="labels" role="tab" aria-selected="false">
@@ -178,13 +178,13 @@
           <div class="chip-group" id="categoryChips" aria-label="Sub-category filters">
             <!-- Populated dynamically -->
           </div>
-          <div class="results-meta" id="resultsMeta">Showing 8 of 8 batches</div>
+          <div class="results-meta" id="resultsMeta">Showing 301 batches</div>
         </div>
       </section>
 
       <!-- Main Dynamic View Container -->
       <section id="viewContainer" class="view-container">
-        <!-- Rendered by app.js -->
+        <!-- Rendered by showcase.js -->
       </section>
     </main>
 
@@ -192,7 +192,7 @@
     <footer class="footer no-print">
       <div class="container footer-inner">
         <div>
-          <strong>MediVault Stock Showcase</strong> — Consolidated from 3-page Medical Stock Report PDF (8 batches • 5 unique products • 20 data fields).
+          <strong>MediVault Stock Showcase</strong> — Medical Store Items (301 batches • 265 unique products • 20 data fields) &amp; GST Vendor Register.
         </div>
         <div class="footer-links">
           <button type="button" class="link-btn" id="resetEditsBtn">Reset Local Edits</button>

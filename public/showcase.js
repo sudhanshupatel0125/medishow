@@ -1,9 +1,16 @@
 (function () {
   "use strict";
 
-  const STORAGE_EDITS_KEY = "medivault_stock_edits_v2";
+  const STORAGE_EDITS_KEY = "medivault_stock_edits_v3";
   const STORAGE_BASE_URL_KEY = "medivault_qr_base_url_v1";
   const LIVE_PRODUCTION_URL = "https://medicine-puce-ten.vercel.app";
+
+  const DEFAULT_PAGE_LIMITS = {
+    cards: 36,
+    grouped: 30,
+    table: 60,
+    labels: 40
+  };
 
   const state = {
     items: [],
@@ -17,6 +24,7 @@
     subCategory: "all",
     vendorId: "all",
     sort: "default",
+    pageLimits: { ...DEFAULT_PAGE_LIMITS },
     customBaseUrl: localStorage.getItem(STORAGE_BASE_URL_KEY) || "",
     detectedLanUrl: "",
     useLanInLocal: false,
@@ -45,6 +53,14 @@
     });
   }
 
+  function normalizeSubCategory(val) {
+    const raw = String(val || "").trim().toUpperCase();
+    if (!raw) return "OTHER";
+    if (raw === "MEDCINE" || raw === "MEDICINE") return "MEDICINE";
+    if (raw === "CUNSUMABLES" || raw === "CONSUMABLES") return "CONSUMABLES";
+    return raw;
+  }
+
   function parseDdMmYyyy(val) {
     const m = String(val || "").trim().match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
     if (!m) return Number.MAX_SAFE_INTEGER;
@@ -64,12 +80,15 @@
   }
 
   function isTruncated(val) {
-    return !val || String(val).trim() === "########";
+    return String(val || "").trim() === "########";
   }
 
   function formatDateCell(val) {
+    if (!val || !String(val).trim()) {
+      return '<span style="color:#94a3b8">—</span>';
+    }
     if (isTruncated(val)) {
-      return '<span class="truncated-flag" title="Truncated in source Excel PDF export">######## (Not shown)</span>';
+      return '<span class="truncated-flag" title="Truncated in source export">########</span>';
     }
     return escapeHtml(val);
   }
@@ -314,40 +333,56 @@
     }
   }
 
+  let qrObserver = null;
+
+  function hydrateLazyQrs(rootEl, eager = false) {
+    const nodes = (rootEl || document).querySelectorAll("[data-qr-url]:not([data-qr-rendered])");
+    if (!nodes.length) return;
+
+    const renderNode = (el) => {
+      if (el.dataset.qrRendered) return;
+      el.innerHTML = buildQrSvg(el.dataset.qrUrl, el.dataset.qrTitle || "QR Code");
+      el.dataset.qrRendered = "1";
+    };
+
+    if (eager || typeof IntersectionObserver !== "function") {
+      nodes.forEach(renderNode);
+      return;
+    }
+
+    if (qrObserver) qrObserver.disconnect();
+    qrObserver = new IntersectionObserver(
+      (entries, obs) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            renderNode(entry.target);
+            obs.unobserve(entry.target);
+          }
+        });
+      },
+      { rootMargin: "220px" }
+    );
+    nodes.forEach((n) => qrObserver.observe(n));
+  }
+
   // ---------- Visual Icons by SubCategory ----------
 
   function getCategoryClass(subCat) {
-    const s = String(subCat || "").toLowerCase();
-    if (s.includes("pop")) return "cat-pop";
-    if (s.includes("surgical")) return "cat-surgical";
-    if (s.includes("cotton")) return "cat-cotton";
+    const s = normalizeSubCategory(subCat);
+    if (s === "CONSUMABLES") return "cat-pop";
     return "cat-cast";
   }
 
   function getCategorySvg(subCat) {
-    const s = String(subCat || "").toLowerCase();
-    if (s.includes("pop")) {
+    const s = normalizeSubCategory(subCat);
+    if (s === "CONSUMABLES") {
       return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-        <rect x="4" y="6" width="16" height="12" rx="3"/>
-        <path d="M9 6v12M15 6v12M7 10h2M7 14h2"/>
-      </svg>`;
-    }
-    if (s.includes("surgical")) {
-      return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M12 5v14M5 12h14"/>
-        <rect x="3" y="3" width="18" height="18" rx="4"/>
-      </svg>`;
-    }
-    if (s.includes("cotton")) {
-      return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-        <ellipse cx="10" cy="12" rx="5" ry="7"/>
-        <path d="M10 5h7a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-7"/>
-        <circle cx="10" cy="12" r="2"/>
+        <path d="M18 2l4 4M17 7l3-3M19 9L8.7 19.3c-1 1-2.5 1-3.4 0l-.6-.6c-1-1-1-2.5 0-3.4L15 5M9 11l4 4M5 19l-3 3"/>
       </svg>`;
     }
     return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M7 4h10l2 5-3 11H8L5 9l2-5z"/>
-      <path d="M8 10h8M9 14h6"/>
+      <path d="M10.5 20.5 19 12a4.95 4.95 0 1 0-7-7L3.5 13.5a4.95 4.95 0 1 0 7 7Z"/>
+      <path d="m8.5 8.5 7 7"/>
     </svg>`;
   }
 
@@ -359,17 +394,22 @@
     const subCats = new Set();
 
     state.items.forEach((item) => {
-      stockVendors.set(item.vendorId, `${item.vendorName} (ID: ${item.vendorId})`);
-      subCats.add(item.subCategoryName);
+      if (item.vendorId && item.vendorName) {
+        stockVendors.set(item.vendorId, `${item.vendorName} (ID: ${item.vendorId})`);
+      }
+      subCats.add(normalizeSubCategory(item.subCategoryName));
     });
 
+    const sortedStockVendors = Array.from(stockVendors.entries()).sort((a, b) =>
+      a[1].localeCompare(b[1])
+    );
     const gstVendors = Array.from(new Set(state.vendorInvoices.map((v) => v.vendorName))).sort();
 
     vendorSelect.innerHTML = '<option value="all">All Vendors (Stock &amp; GST)</option>';
 
     const stockGroup = document.createElement("optgroup");
-    stockGroup.label = `Stock Report Vendors (${stockVendors.size})`;
-    stockVendors.forEach((label, id) => {
+    stockGroup.label = `Stock Report Vendors (${sortedStockVendors.length})`;
+    sortedStockVendors.forEach(([id, label]) => {
       const opt = document.createElement("option");
       opt.value = id;
       opt.textContent = label;
@@ -390,10 +430,14 @@
     }
 
     const chipGroup = document.getElementById("categoryChips");
-    const subList = ["all", ...Array.from(subCats)];
+    const subList = ["all", ...Array.from(subCats).sort()];
     chipGroup.innerHTML = subList
       .map((cat) => {
-        const label = cat === "all" ? "All Categories" : cat.toUpperCase();
+        const count =
+          cat === "all"
+            ? state.items.length
+            : state.items.filter((i) => normalizeSubCategory(i.subCategoryName) === cat).length;
+        const label = cat === "all" ? `All (${count})` : `${cat} (${count})`;
         const activeClass = state.subCategory === cat ? "active" : "";
         return `<button type="button" class="chip ${activeClass}" data-subcat="${escapeHtml(cat)}">${escapeHtml(label)}</button>`;
       })
@@ -406,7 +450,7 @@
     const gstVendorName = isGstVendorFilter ? state.vendorId.slice(4) : "";
 
     let list = state.items.filter((item) => {
-      if (state.subCategory !== "all" && item.subCategoryName !== state.subCategory) {
+      if (state.subCategory !== "all" && normalizeSubCategory(item.subCategoryName) !== state.subCategory) {
         return false;
       }
       if (state.vendorId !== "all" && !isGstVendorFilter && item.vendorId !== state.vendorId) {
@@ -427,6 +471,7 @@
         item.vendorId,
         item.manufacturerName,
         item.subCategoryName,
+        normalizeSubCategory(item.subCategoryName),
         item.categoryName,
         item.expiryDate
       ]
@@ -485,6 +530,7 @@
       0
     );
     const uniqueIds = new Set(items.map((i) => i.itemId)).size;
+    const stockVendorCount = new Set(items.map((i) => i.vendorName).filter(Boolean)).size;
     const gstVendorCount = new Set(state.filteredVendorInvoices.map((v) => v.vendorName)).size;
     const gstNetTotal = state.filteredVendorInvoices.reduce((s, v) => s + Number(v.netAmount || 0), 0);
     const lowStockCount = items.filter((i) => Number(i.availableQuantity) <= 5).length;
@@ -504,16 +550,16 @@
           <div class="kpi-label">Available Stock</div>
           <span class="kpi-open-pill">Details</span>
         </div>
-        <div class="kpi-value">${totalUnits} Units</div>
+        <div class="kpi-value">${totalUnits.toLocaleString("en-IN")} Units</div>
         <div class="kpi-sub">${items.length} Batches • ${uniqueIds} Unique Items</div>
       </button>
-      <button type="button" class="kpi-card clickable" data-eval="vendors" title="Click to view all 19 GST vendors, invoices & stock suppliers">
+      <button type="button" class="kpi-card clickable" data-eval="vendors" title="Click to view GST vendors & all stock suppliers">
         <div class="kpi-top-row">
           <div class="kpi-label">Vendors &amp; GST Register</div>
           <span class="kpi-open-pill">Details</span>
         </div>
-        <div class="kpi-value">${gstVendorCount} GST Vendors</div>
-        <div class="kpi-sub">${state.filteredVendorInvoices.length} Invoices • Net ${formatCurrency(gstNetTotal)}</div>
+        <div class="kpi-value">${stockVendorCount} Stock / ${gstVendorCount} GST</div>
+        <div class="kpi-sub">${state.filteredVendorInvoices.length} GST Invoices • Net ${formatCurrency(gstNetTotal)}</div>
       </button>
       <button type="button" class="kpi-card clickable" data-eval="health" title="Click to view low stock & expiry timeline">
         <div class="kpi-top-row">
@@ -521,7 +567,7 @@
           <span class="kpi-open-pill">Details</span>
         </div>
         <div class="kpi-value">${lowStockCount === 0 ? "Optimal" : `${lowStockCount} Low Qty`}</div>
-        <div class="kpi-sub">${lowStockCount > 0 ? "Batch with ≤ 5 units flagged" : "All visible batches > 5 units"}</div>
+        <div class="kpi-sub">${lowStockCount > 0 ? "Batches with ≤ 5 units flagged" : "All visible batches > 5 units"}</div>
       </button>
     `;
   }
@@ -557,7 +603,7 @@
             <div class="kpi-value" style="color:var(--success);font-size:1.25rem;">${formatCurrency(totalMargin)}</div>
           </div>
         </div>
-        <p class="muted-text" style="margin-bottom:10px;">Click any row below to open its full medicine showcase &amp; QR code:</p>
+        <p class="muted-text" style="margin-bottom:10px;">Top batches sorted by MRP Value (${sorted.length} total — click any row to open details &amp; QR):</p>
         <div class="eval-table-wrap">
           <table class="ledger-table">
             <thead>
@@ -600,7 +646,7 @@
       title.textContent = "Available Stock by Category & Batch";
       const bySubCat = new Map();
       items.forEach((i) => {
-        const key = i.subCategoryName.toUpperCase();
+        const key = normalizeSubCategory(i.subCategoryName);
         if (!bySubCat.has(key)) bySubCat.set(key, { name: key, batches: 0, units: 0, mrpValue: 0 });
         const entry = bySubCat.get(key);
         entry.batches += 1;
@@ -612,7 +658,7 @@
         <div class="eval-summary-grid">
           <div class="eval-stat">
             <div class="kpi-label">Total Units</div>
-            <div class="kpi-value" style="font-size:1.25rem;">${totalUnits} Units</div>
+            <div class="kpi-value" style="font-size:1.25rem;">${totalUnits.toLocaleString("en-IN")} Units</div>
           </div>
           <div class="eval-stat">
             <div class="kpi-label">Unique Products / Batches</div>
@@ -640,7 +686,7 @@
                   <tr>
                     <td><span class="badge badge-teal">${escapeHtml(c.name)}</span></td>
                     <td class="num">${c.batches}</td>
-                    <td class="num"><strong>${c.units}</strong></td>
+                    <td class="num"><strong>${c.units.toLocaleString("en-IN")}</strong></td>
                     <td class="num"><strong>${formatCurrency(c.mrpValue)}</strong></td>
                   </tr>
                 `
@@ -649,7 +695,7 @@
             </tbody>
           </table>
         </div>
-        <p class="muted-text" style="margin-bottom:10px;">Click any batch below to open its full details &amp; QR code:</p>
+        <p class="muted-text" style="margin-bottom:10px;">All matching batches (${items.length} — click any row to open its full details &amp; QR code):</p>
         <div class="eval-table-wrap">
           <table class="ledger-table">
             <thead>
@@ -692,35 +738,38 @@
 
       const byStockVendor = new Map();
       items.forEach((i) => {
-        if (!byStockVendor.has(i.vendorId)) {
-          byStockVendor.set(i.vendorId, {
-            vendorId: i.vendorId,
-            vendorName: i.vendorName,
+        const vKey = i.vendorId || "DIRECT";
+        const vName = i.vendorName || "Direct / Unassigned";
+        if (!byStockVendor.has(vKey)) {
+          byStockVendor.set(vKey, {
+            vendorId: i.vendorId || "—",
+            vendorName: vName,
             batches: 0,
             units: 0,
             mrpValue: 0,
             invoices: new Set()
           });
         }
-        const v = byStockVendor.get(i.vendorId);
+        const v = byStockVendor.get(vKey);
         v.batches += 1;
         v.units += Number(i.availableQuantity || 0);
         v.mrpValue += Number(i.mrpValue || 0);
-        v.invoices.add(i.invoiceNo);
+        if (i.invoiceNo) v.invoices.add(i.invoiceNo);
       });
+      const sortedStockVendors = Array.from(byStockVendor.values()).sort((a, b) => b.mrpValue - a.mrpValue);
 
       body.innerHTML = `
         <div class="eval-summary-grid">
           <div class="eval-stat">
-            <div class="kpi-label">GST Vendors / Invoices</div>
-            <div class="kpi-value" style="font-size:1.25rem;">${gstVendors.length} Vendors / ${gstInvoices.length} Inv</div>
+            <div class="kpi-label">Stock Vendors / GST Vendors</div>
+            <div class="kpi-value" style="font-size:1.25rem;">${sortedStockVendors.length} / ${gstVendors.length}</div>
           </div>
           <div class="eval-stat">
             <div class="kpi-label">Total GST (CGST &amp; SGST)</div>
             <div class="kpi-value" style="color:var(--primary);font-size:1.25rem;">${formatCurrency(totalGstAmt)}</div>
           </div>
           <div class="eval-stat">
-            <div class="kpi-label">Total Net Purchase</div>
+            <div class="kpi-label">GST Register Net Total</div>
             <div class="kpi-value" style="color:var(--success);font-size:1.25rem;">${formatCurrency(totalNetAmt)}</div>
           </div>
         </div>
@@ -760,7 +809,7 @@
             </tbody>
           </table>
         </div>
-        <p class="muted-text" style="margin-bottom:10px;">Stock Report Vendors (from Medical Stock Ledger):</p>
+        <p class="muted-text" style="margin-bottom:10px;">Stock Report Vendors (${sortedStockVendors.length} suppliers across ${items.length} batches):</p>
         <div class="eval-table-wrap">
           <table class="ledger-table">
             <thead>
@@ -774,16 +823,16 @@
               </tr>
             </thead>
             <tbody>
-              ${Array.from(byStockVendor.values())
+              ${sortedStockVendors
                 .map(
                   (v) => `
                   <tr>
                     <td><strong>${escapeHtml(v.vendorId)}</strong></td>
                     <td><strong>${escapeHtml(v.vendorName)}</strong></td>
                     <td class="num">${v.batches}</td>
-                    <td class="num">${v.units}</td>
+                    <td class="num">${v.units.toLocaleString("en-IN")}</td>
                     <td class="num"><strong>${formatCurrency(v.mrpValue)}</strong></td>
-                    <td>${escapeHtml(Array.from(v.invoices).join(", "))}</td>
+                    <td>${v.invoices.size ? escapeHtml(Array.from(v.invoices).slice(0, 6).join(", ")) + (v.invoices.size > 6 ? ` (+${v.invoices.size - 6} more)` : "") : "—"}</td>
                   </tr>
                 `
                 )
@@ -851,22 +900,51 @@
     openModal("evalModal");
   }
 
+  function renderPaginationBar(viewKey, shown, total, noun) {
+    if (shown >= total) return "";
+    const step = DEFAULT_PAGE_LIMITS[viewKey] || 36;
+    const remaining = total - shown;
+    return `
+      <div class="pagination-bar no-print" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:18px;padding:12px 16px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-md);">
+        <div style="font-size:0.86rem;color:var(--text-muted);">
+          Showing <strong>${shown}</strong> of <strong>${total}</strong> ${escapeHtml(noun)}
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-sm btn-secondary" data-show-more="${escapeHtml(viewKey)}" data-step="${step}">
+            Show ${Math.min(step, remaining)} More
+          </button>
+          <button type="button" class="btn btn-sm btn-primary" data-show-all="${escapeHtml(viewKey)}">
+            Show All (${total})
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
   function renderCardsView(items) {
     if (!items.length) {
       return `<div class="empty-state"><h3>No matching stock batches found</h3><p>Try clearing search or category filters.</p></div>`;
     }
 
-    return `<div class="cards-grid">${items
+    const limit = state.pageLimits.cards || DEFAULT_PAGE_LIMITS.cards;
+    const visible = items.slice(0, limit);
+
+    const cardsHtml = visible
       .map((item) => {
         const itemUrl = buildItemUrl(item.uid);
-        const qrSvg = buildQrSvg(itemUrl, `QR for ${item.itemName}`);
+        const subCatLabel = normalizeSubCategory(item.subCategoryName);
         const qtyBadge =
           item.availableQuantity <= 5
             ? `<span class="badge badge-amber">Low Qty: ${item.availableQuantity}</span>`
             : `<span class="badge badge-green">In Stock: ${item.availableQuantity}</span>`;
         const expiryBadge = isTruncated(item.expiryDate)
-          ? `<span class="badge badge-slate" title="Truncated in PDF export">Exp: ########</span>`
-          : `<span class="badge badge-blue">Exp: ${escapeHtml(item.expiryDate)}</span>`;
+          ? `<span class="badge badge-slate">Exp: ########</span>`
+          : `<span class="badge badge-blue">Exp: ${escapeHtml(item.expiryDate || "—")}</span>`;
+
+        const invDisplay = item.invoiceNo || "—";
+        const recvDisplay = item.receivingNo && item.receivingNo !== "0" ? `#${item.receivingNo}` : "—";
+        const vendorLabel = item.vendorId ? `Vendor (ID ${escapeHtml(item.vendorId)})` : "Vendor";
+        const vendorText = item.vendorName || "Direct / Unassigned";
 
         return `
           <article class="stock-card" data-uid="${escapeHtml(item.uid)}">
@@ -876,12 +954,12 @@
               </div>
               <div class="card-title-wrap">
                 <div class="card-badges">
-                  <span class="badge badge-teal">${escapeHtml(item.subCategoryName.toUpperCase())}</span>
+                  <span class="badge badge-teal">${escapeHtml(subCatLabel)}</span>
                   ${qtyBadge}
                   ${expiryBadge}
                 </div>
                 <h3 class="card-title">${escapeHtml(item.itemName)}</h3>
-                <div class="card-sub">Item ID: <strong>${escapeHtml(item.itemId)}</strong> • Mfr: ${escapeHtml(item.manufacturerName)}</div>
+                <div class="card-sub">Item ID: <strong>${escapeHtml(item.itemId)}</strong> • Mfr: ${escapeHtml(item.manufacturerName || "—")}</div>
               </div>
             </div>
 
@@ -907,17 +985,17 @@
               </div>
               <div class="spec-item">
                 <div class="spec-k">Invoice / Recv</div>
-                <div class="spec-v">${escapeHtml(item.invoiceNo)} • #${escapeHtml(item.receivingNo)}</div>
+                <div class="spec-v">${escapeHtml(invDisplay)} • ${escapeHtml(recvDisplay)}</div>
               </div>
               <div class="spec-item" style="grid-column: 1 / -1">
-                <div class="spec-k">Vendor (ID ${escapeHtml(item.vendorId)})</div>
-                <div class="spec-v" title="${escapeHtml(item.vendorName)}">${escapeHtml(item.vendorName)}</div>
+                <div class="spec-k">${vendorLabel}</div>
+                <div class="spec-v" title="${escapeHtml(vendorText)}">${escapeHtml(vendorText)}</div>
               </div>
             </div>
 
             <div class="card-qr-strip">
               <div class="qr-thumb-box" data-open-item="${escapeHtml(item.uid)}" title="Click to enlarge QR &amp; view full showcase">
-                <div class="qr-thumb">${qrSvg}</div>
+                <div class="qr-thumb" data-qr-url="${escapeHtml(itemUrl)}" data-qr-title="QR for ${escapeHtml(item.itemName)}"></div>
                 <div class="qr-thumb-meta">
                   <strong>Scan Item QR</strong>
                   Opens batch sheet
@@ -935,7 +1013,9 @@
           </article>
         `;
       })
-      .join("")}</div>`;
+      .join("");
+
+    return `<div class="cards-grid">${cardsHtml}</div>${renderPaginationBar("cards", visible.length, items.length, "batches")}`;
   }
 
   function renderGroupedView(items) {
@@ -949,7 +1029,7 @@
         groups.set(item.itemId, {
           itemId: item.itemId,
           itemName: item.itemName,
-          subCategoryName: item.subCategoryName,
+          subCategoryName: normalizeSubCategory(item.subCategoryName),
           manufacturerName: item.manufacturerName,
           batches: [],
           totalQty: 0,
@@ -962,7 +1042,11 @@
       g.totalMrpValue += Number(item.mrpValue || 0);
     });
 
-    return `<div class="grouped-list">${Array.from(groups.values())
+    const allGroups = Array.from(groups.values());
+    const limit = state.pageLimits.grouped || DEFAULT_PAGE_LIMITS.grouped;
+    const visibleGroups = allGroups.slice(0, limit);
+
+    const html = visibleGroups
       .map((g) => {
         return `
           <div class="group-card">
@@ -971,18 +1055,18 @@
                 <div class="card-visual ${getCategoryClass(g.subCategoryName)}">${getCategorySvg(g.subCategoryName)}</div>
                 <div>
                   <div class="card-badges">
-                    <span class="badge badge-teal">${escapeHtml(g.subCategoryName.toUpperCase())}</span>
+                    <span class="badge badge-teal">${escapeHtml(g.subCategoryName)}</span>
                     <span class="badge badge-slate">Item ID: ${escapeHtml(g.itemId)}</span>
                     <span class="badge badge-green">${g.batches.length} Batch${g.batches.length > 1 ? "es" : ""}</span>
                   </div>
                   <h3 style="margin:2px 0 0;font-size:1.1rem;">${escapeHtml(g.itemName)}</h3>
-                  <div class="card-sub">Manufacturer: ${escapeHtml(g.manufacturerName)}</div>
+                  <div class="card-sub">Manufacturer: ${escapeHtml(g.manufacturerName || "—")}</div>
                 </div>
               </div>
               <div style="text-align:right;">
                 <div class="metric-label">Combined Stock • Valuation</div>
                 <div class="metric-val highlight tabular" style="font-size:1.15rem;">
-                  ${g.totalQty} Units • ${formatCurrency(g.totalMrpValue)}
+                  ${g.totalQty.toLocaleString("en-IN")} Units • ${formatCurrency(g.totalMrpValue)}
                 </div>
               </div>
             </div>
@@ -1000,7 +1084,7 @@
                       MRP: <strong>${formatCurrency(b.mrp)}</strong> • Rate: ${formatCurrency(b.rate)} • Val: <strong>${formatCurrency(b.mrpValue)}</strong>
                     </div>
                     <div style="font-size:0.78rem;color:var(--text-subtle);">
-                      Exp: ${isTruncated(b.expiryDate) ? "########" : escapeHtml(b.expiryDate)} • Inv: ${escapeHtml(b.invoiceNo)} • Recv #${escapeHtml(b.receivingNo)}
+                      Exp: ${escapeHtml(b.expiryDate || "—")} • Inv: ${escapeHtml(b.invoiceNo || "—")} • Recv ${b.receivingNo && b.receivingNo !== "0" ? "#" + escapeHtml(b.receivingNo) : "—"}
                     </div>
                     <div style="display:flex;gap:6px;margin-top:4px;">
                       <button type="button" class="btn btn-xs btn-primary" data-open-item="${escapeHtml(b.uid)}">Open QR &amp; Details</button>
@@ -1014,7 +1098,9 @@
           </div>
         `;
       })
-      .join("")}</div>`;
+      .join("");
+
+    return `<div class="grouped-list">${html}</div>${renderPaginationBar("grouped", visibleGroups.length, allGroups.length, "products")}`;
   }
 
   function renderTableView(items) {
@@ -1061,16 +1147,18 @@
     };
 
     const cols = presets[state.tablePreset] || presets.overview;
+    const limit = state.pageLimits.table || DEFAULT_PAGE_LIMITS.table;
+    const visible = items.slice(0, limit);
 
     return `
       <div class="table-shell">
         <div class="table-controls">
           <div style="font-size:0.84rem;font-weight:600;color:var(--text-muted);">
-            Unified Ledger (Pages 1 + 2 + 3 combined)
+            Complete 20-Column Medical Stock Ledger (${visible.length} of ${items.length} batches shown)
           </div>
           <div class="view-tabs">
             <button type="button" class="view-tab ${state.tablePreset === "overview" ? "active" : ""}" data-preset="overview">Essential Columns</button>
-            <button type="button" class="view-tab ${state.tablePreset === "all" ? "active" : ""}" data-preset="all">All 20 PDF Columns</button>
+            <button type="button" class="view-tab ${state.tablePreset === "all" ? "active" : ""}" data-preset="all">All 20 Columns</button>
           </div>
         </div>
         <div class="table-scroll">
@@ -1082,7 +1170,7 @@
               </tr>
             </thead>
             <tbody>
-              ${items
+              ${visible
                 .map((row) => {
                   return `
                     <tr>
@@ -1106,6 +1194,7 @@
           </table>
         </div>
       </div>
+      ${renderPaginationBar("table", visible.length, items.length, "rows")}
     `;
   }
 
@@ -1113,29 +1202,34 @@
     if (!items.length) {
       return `<div class="empty-state"><h3>No items to print</h3></div>`;
     }
+    const limit = state.pageLimits.labels || DEFAULT_PAGE_LIMITS.labels;
+    const visible = items.slice(0, limit);
+
     return `
       <div class="labels-toolbar no-print">
         <div>
           <strong>Printable QR Sticker Sheet</strong>
-          <div class="muted-text">Cut along dashed borders and stick onto medical shelf bins or carton boxes. Scanning opens the exact batch page.</div>
+          <div class="muted-text">Showing ${visible.length} of ${items.length} labels. Clicking "Print QR Labels" automatically prepares all ${items.length} labels for printing.</div>
         </div>
-        <button type="button" class="btn btn-primary" id="triggerPrintBtn">Print QR Labels</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          ${visible.length < items.length ? `<button type="button" class="btn btn-secondary" data-show-all="labels">Load All ${items.length} Labels</button>` : ""}
+          <button type="button" class="btn btn-primary" id="triggerPrintBtn">Print QR Labels (${items.length})</button>
+        </div>
       </div>
       <div class="labels-grid">
-        ${items
+        ${visible
           .map((item) => {
             const url = buildItemUrl(item.uid);
-            const qrSvg = buildQrSvg(url, `Sticker QR ${item.itemName}`);
             return `
               <div class="qr-sticker">
-                <div class="sticker-qr">${qrSvg}</div>
+                <div class="sticker-qr" data-qr-url="${escapeHtml(url)}" data-qr-title="Sticker QR ${escapeHtml(item.itemName)}"></div>
                 <div class="sticker-info">
-                  <div class="sticker-tag">${escapeHtml(item.subCategoryName)} • ID ${escapeHtml(item.itemId)}</div>
+                  <div class="sticker-tag">${escapeHtml(normalizeSubCategory(item.subCategoryName))} • ID ${escapeHtml(item.itemId)}</div>
                   <div class="sticker-name">${escapeHtml(item.itemName)}</div>
                   <div class="sticker-meta">
                     <div><strong>Batch:</strong> ${escapeHtml(item.batchNo)} • <strong>Qty:</strong> ${item.availableQuantity}</div>
-                    <div><strong>MRP:</strong> ${formatCurrency(item.mrp)} • <strong>Exp:</strong> ${isTruncated(item.expiryDate) ? "########" : escapeHtml(item.expiryDate)}</div>
-                    <div><strong>Inv:</strong> ${escapeHtml(item.invoiceNo)} • <strong>Recv:</strong> #${escapeHtml(item.receivingNo)}</div>
+                    <div><strong>MRP:</strong> ${formatCurrency(item.mrp)} • <strong>Exp:</strong> ${escapeHtml(item.expiryDate || "—")}</div>
+                    <div><strong>Inv:</strong> ${escapeHtml(item.invoiceNo || "—")} • <strong>Recv:</strong> ${item.receivingNo && item.receivingNo !== "0" ? "#" + escapeHtml(item.receivingNo) : "—"}</div>
                   </div>
                 </div>
               </div>
@@ -1143,6 +1237,7 @@
           })
           .join("")}
       </div>
+      ${renderPaginationBar("labels", visible.length, items.length, "QR labels")}
     `;
   }
 
@@ -1503,10 +1598,16 @@
 
   function renderCurrentView() {
     renderKPIs();
+    const uniqueProducts = new Set(state.filteredItems.map((i) => i.itemId)).size;
+    const uniqueVendors = new Set(state.filteredVendorInvoices.map((v) => v.vendorName)).size;
+    const tabGrouped = document.getElementById("tabGroupedBtn");
+    const tabVendors = document.getElementById("tabVendorsBtn");
+    if (tabGrouped) tabGrouped.textContent = `By Product (${uniqueProducts})`;
+    if (tabVendors) tabVendors.textContent = `Vendors & GST (${uniqueVendors})`;
+
     const resultsMeta = document.getElementById("resultsMeta");
     if (state.view === "vendors") {
-      const vCount = new Set(state.filteredVendorInvoices.map((v) => v.vendorName)).size;
-      resultsMeta.textContent = `Showing ${vCount} vendors (${state.filteredVendorInvoices.length} of ${state.vendorInvoices.length} GST invoices)`;
+      resultsMeta.textContent = `Showing ${uniqueVendors} vendors (${state.filteredVendorInvoices.length} of ${state.vendorInvoices.length} GST invoices)`;
     } else {
       resultsMeta.textContent = `Showing ${state.filteredItems.length} of ${state.items.length} batches`;
     }
@@ -1523,6 +1624,8 @@
     } else if (state.view === "labels") {
       container.innerHTML = renderLabelsView(state.filteredItems);
     }
+
+    hydrateLazyQrs(container, false);
   }
 
   function applyFiltersAndRender() {
@@ -1608,7 +1711,7 @@
       <div class="detail-layout">
         <div class="detail-panel">
           <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;flex-wrap:wrap;">
-            <span class="badge badge-teal">${escapeHtml(item.subCategoryName.toUpperCase())}</span>
+            <span class="badge badge-teal">${escapeHtml(normalizeSubCategory(item.subCategoryName))}</span>
             <span class="badge ${item.availableQuantity <= 5 ? "badge-amber" : "badge-green"}">Available Qty: ${item.availableQuantity}</span>
             <span class="badge badge-slate">Item ID: ${escapeHtml(item.itemId)}</span>
             <span class="badge badge-blue">Batch: ${escapeHtml(item.batchNo)}</span>
@@ -1633,11 +1736,11 @@
             </div>
             <div class="detail-kv-item">
               <div class="spec-k">Manufacturer</div>
-              <div class="spec-v">${escapeHtml(item.manufacturerName)}</div>
+              <div class="spec-v">${escapeHtml(item.manufacturerName || "—")}</div>
             </div>
             <div class="detail-kv-item">
               <div class="spec-k">Receiving No / Invoice No</div>
-              <div class="spec-v">#${escapeHtml(item.receivingNo)} • ${escapeHtml(item.invoiceNo)}</div>
+              <div class="spec-v">${item.receivingNo && item.receivingNo !== "0" ? "#" + escapeHtml(item.receivingNo) : "—"} • ${escapeHtml(item.invoiceNo || "—")}</div>
             </div>
             <div class="detail-kv-item">
               <div class="spec-k">Expiry Date</div>
@@ -1648,8 +1751,8 @@
               <div class="spec-v">${formatDateCell(item.invoiceDate)} / ${formatDateCell(item.receivingDate)}</div>
             </div>
             <div class="detail-kv-item full">
-              <div class="spec-k">Supplier / Vendor (ID: ${escapeHtml(item.vendorId)})</div>
-              <div class="spec-v" style="white-space:normal;">${escapeHtml(item.vendorName)}</div>
+              <div class="spec-k">Supplier / Vendor ${item.vendorId ? `(ID: ${escapeHtml(item.vendorId)})` : ""}</div>
+              <div class="spec-v" style="white-space:normal;">${escapeHtml(item.vendorName || "Direct / Unassigned")}</div>
             </div>
             ${
               item.itemDescription
@@ -2149,6 +2252,7 @@
       state.search = "";
       state.subCategory = "all";
       state.vendorId = "all";
+      state.pageLimits = { ...DEFAULT_PAGE_LIMITS };
       document.getElementById("searchInput").value = "";
       document.getElementById("vendorFilter").value = "all";
       document.querySelectorAll(".view-tab[data-view]").forEach((t) => {
@@ -2160,11 +2264,13 @@
 
     document.getElementById("searchInput").addEventListener("input", (e) => {
       state.search = e.target.value;
+      state.pageLimits = { ...DEFAULT_PAGE_LIMITS };
       applyFiltersAndRender();
     });
 
     document.getElementById("vendorFilter").addEventListener("change", (e) => {
       state.vendorId = e.target.value;
+      state.pageLimits = { ...DEFAULT_PAGE_LIMITS };
       if (state.vendorId.startsWith("gst:") && state.view !== "vendors") {
         state.view = "vendors";
         document.querySelectorAll(".view-tab[data-view]").forEach((t) => {
@@ -2183,6 +2289,7 @@
       const btn = e.target.closest("[data-subcat]");
       if (!btn) return;
       state.subCategory = btn.dataset.subcat;
+      state.pageLimits = { ...DEFAULT_PAGE_LIMITS };
       document.querySelectorAll("#categoryChips .chip").forEach((c) => {
         c.classList.toggle("active", c.dataset.subcat === state.subCategory);
       });
@@ -2201,16 +2308,37 @@
       });
     });
 
-    document.getElementById("printStickersQuickBtn").addEventListener("click", () => {
+    function printAllCurrentLabels() {
       state.view = "labels";
+      state.pageLimits.labels = Math.max(state.filteredItems.length, DEFAULT_PAGE_LIMITS.labels);
       document.querySelectorAll(".view-tab[data-view]").forEach((t) => {
         t.classList.toggle("active", t.dataset.view === "labels");
       });
       renderCurrentView();
-      setTimeout(() => window.print(), 200);
-    });
+      hydrateLazyQrs(document.getElementById("viewContainer"), true);
+      setTimeout(() => window.print(), 150);
+    }
+
+    document.getElementById("printStickersQuickBtn").addEventListener("click", printAllCurrentLabels);
 
     document.getElementById("viewContainer").addEventListener("click", (e) => {
+      const showMoreBtn = e.target.closest("[data-show-more]");
+      if (showMoreBtn) {
+        const key = showMoreBtn.dataset.showMore;
+        const step = Number(showMoreBtn.dataset.step) || 36;
+        state.pageLimits[key] = (state.pageLimits[key] || step) + step;
+        renderCurrentView();
+        return;
+      }
+
+      const showAllBtn = e.target.closest("[data-show-all]");
+      if (showAllBtn) {
+        const key = showAllBtn.dataset.showAll;
+        state.pageLimits[key] = Number.MAX_SAFE_INTEGER;
+        renderCurrentView();
+        return;
+      }
+
       const openEl = e.target.closest("[data-open-item]");
       if (openEl) {
         const item = state.items.find((i) => i.uid === openEl.dataset.openItem);
@@ -2256,7 +2384,7 @@
           downloadQrPng(buildItemUrl(item.uid), `QR-${item.itemId}-${item.batchNo}.png`, [
             item.itemName,
             `ID: ${item.itemId} | Batch: ${item.batchNo} | Qty: ${item.availableQuantity}`,
-            `MRP: ${formatCurrency(item.mrp)} | Vendor: ${item.vendorName}`
+            `MRP: ${formatCurrency(item.mrp)} | Vendor: ${item.vendorName || "Direct"}`
           ]);
         }
         return;
@@ -2270,7 +2398,7 @@
       }
 
       if (e.target.id === "triggerPrintBtn") {
-        window.print();
+        printAllCurrentLabels();
       }
     });
 
@@ -2280,7 +2408,7 @@
       downloadQrPng(getActiveBaseUrl(), "MediVault-Stock-Report-QR.png", [
         "MediVault Medical Stock Report",
         "Pharmacy Inventory Showcase",
-        "Scan to browse all 8 stock batches"
+        `Scan to browse all ${state.items.length} stock batches`
       ]);
     });
     document.getElementById("copyMasterQrUrlBtn").addEventListener("click", () => {
