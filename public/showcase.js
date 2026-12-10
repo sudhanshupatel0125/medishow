@@ -3,6 +3,7 @@
 
   const STORAGE_EDITS_KEY = "medivault_stock_edits_v1";
   const STORAGE_BASE_URL_KEY = "medivault_qr_base_url_v1";
+  const LIVE_PRODUCTION_URL = "https://medicine-puce-ten.vercel.app";
 
   const state = {
     items: [],
@@ -15,6 +16,7 @@
     sort: "default",
     customBaseUrl: localStorage.getItem(STORAGE_BASE_URL_KEY) || "",
     detectedLanUrl: "",
+    useLanInLocal: false,
     activeItemUid: null,
     scannerStream: null,
     scannerRafId: null
@@ -143,18 +145,18 @@
     const { protocol, hostname, origin, pathname } = window.location;
     if (protocol === "http:" || protocol === "https:") {
       const isLocalhost = hostname === "localhost" || hostname === "127.0.0.1";
-      if (isLocalhost && state.detectedLanUrl) {
-        const cleanPath = pathname.endsWith("/index.html")
-          ? pathname.slice(0, -"/index.html".length)
-          : pathname.replace(/\/+$/, "");
-        return state.detectedLanUrl + (cleanPath && cleanPath !== "/" ? cleanPath : "");
+      if (isLocalhost) {
+        if (state.useLanInLocal && state.detectedLanUrl) {
+          return state.detectedLanUrl;
+        }
+        return LIVE_PRODUCTION_URL;
       }
       const cleanPath = pathname.endsWith("/index.html")
         ? pathname.slice(0, -"/index.html".length)
         : pathname.replace(/\/+$/, "");
       return origin + (cleanPath && cleanPath !== "/" ? cleanPath : "");
     }
-    return window.location.href.split("?")[0].split("#")[0];
+    return LIVE_PRODUCTION_URL;
   }
 
   function buildItemUrl(uid) {
@@ -267,15 +269,15 @@
       input.value = state.customBaseUrl;
     }
 
-    if (activeUrl.startsWith("file:")) {
-      dot.classList.add("warn");
-      hint.textContent = "Opened via file:// — run `node server.js` or set a hosted URL so phone cameras can open scanned QRs.";
+    if (state.detectedLanUrl && activeUrl.startsWith(state.detectedLanUrl)) {
+      dot.classList.remove("warn");
+      hint.textContent = "Same Wi-Fi local LAN scanning active";
+    } else if (activeUrl.startsWith(LIVE_PRODUCTION_URL)) {
+      dot.classList.remove("warn");
+      hint.textContent = "Live Vercel URL active — scanning any QR opens this medicine online!";
     } else if (activeUrl.includes("localhost") || activeUrl.includes("127.0.0.1")) {
       dot.classList.add("warn");
-      hint.textContent = "Localhost active — set your LAN IP or hosted URL for mobile camera scanning.";
-    } else if (state.detectedLanUrl && activeUrl.startsWith(state.detectedLanUrl)) {
-      dot.classList.remove("warn");
-      hint.textContent = "Same Wi-Fi mobile scanning ready!";
+      hint.textContent = "Localhost active — switch to live URL for mobile scanning.";
     } else {
       dot.classList.remove("warn");
       hint.textContent = "Scannable deep-links active";
@@ -803,6 +805,20 @@
 
     const body = document.getElementById("detailModalBody");
     body.innerHTML = `
+      <div class="verified-strip">
+        <div class="verified-strip-left">
+          <span class="verified-icon" aria-hidden="true">&#10003;</span>
+          <div>
+            <strong>QR Verified • Dava / Stock Batch Details</strong>
+            <span>Live showcase record from ${escapeHtml(item.reportType)} (${escapeHtml(item.roleName)})</span>
+          </div>
+        </div>
+        <div class="verified-strip-actions">
+          <button type="button" class="btn btn-xs btn-primary" id="modalScanAnotherBtn">Scan Another QR</button>
+          <button type="button" class="btn btn-xs btn-secondary" id="modalViewAllBtn">All Stock</button>
+        </div>
+      </div>
+
       <div class="detail-layout">
         <div class="detail-panel">
           <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;flex-wrap:wrap;">
@@ -849,6 +865,14 @@
               <div class="spec-k">Supplier / Vendor (ID: ${escapeHtml(item.vendorId)})</div>
               <div class="spec-v" style="white-space:normal;">${escapeHtml(item.vendorName)}</div>
             </div>
+            ${
+              item.itemDescription
+                ? `<div class="detail-kv-item full">
+                    <div class="spec-k">Item Description</div>
+                    <div class="spec-v" style="white-space:normal;">${escapeHtml(item.itemDescription)}</div>
+                   </div>`
+                : ""
+            }
           </div>
 
           <form class="detail-edit-box" id="detailEditForm">
@@ -877,19 +901,31 @@
         </div>
 
         <div class="detail-qr-card">
-          <div style="font-weight:700;font-size:0.95rem;">Scan to Open This Batch</div>
+          <div style="font-weight:700;font-size:0.95rem;">Scan to Open This Dava / Batch</div>
           <div class="detail-qr-stage">${qrSvg}</div>
           <div class="url-pill">${escapeHtml(itemUrl)}</div>
           <div class="modal-actions-row">
             <button type="button" class="btn btn-sm btn-primary" id="modalDownloadQrBtn">Download QR PNG</button>
             <button type="button" class="btn btn-sm btn-secondary" id="modalCopyLinkBtn">Copy Link</button>
+            <button type="button" class="btn btn-sm btn-secondary" id="modalShareBtn">Share</button>
           </div>
           <p class="muted-text" style="font-size:0.76rem;">
-            Scanning this QR code opens this exact stock item showcase card immediately.
+            Scanning this QR code opens this exact medicine showcase page on <strong>${escapeHtml(getActiveBaseUrl())}</strong>.
           </p>
         </div>
       </div>
     `;
+
+    document.getElementById("modalScanAnotherBtn").addEventListener("click", () => {
+      closeModal("detailModal");
+      document.getElementById("scannerResultBanner").classList.add("hidden");
+      openModal("scannerModal");
+      startCameraScanner();
+    });
+
+    document.getElementById("modalViewAllBtn").addEventListener("click", () => {
+      closeModal("detailModal");
+    });
 
     document.getElementById("modalDownloadQrBtn").addEventListener("click", () => {
       downloadQrPng(itemUrl, `QR-${item.itemId}-${item.batchNo}.png`, [
@@ -901,6 +937,15 @@
 
     document.getElementById("modalCopyLinkBtn").addEventListener("click", () => {
       copyToClipboard(itemUrl, "Item showcase link copied!");
+    });
+
+    document.getElementById("modalShareBtn").addEventListener("click", () => {
+      const shareText = `${item.itemName} (Batch: ${item.batchNo}, Qty: ${item.availableQuantity}, MRP: ${formatCurrency(item.mrp)})`;
+      if (navigator.share) {
+        navigator.share({ title: item.itemName, text: shareText, url: itemUrl }).catch(() => {});
+      } else {
+        window.open(`https://wa.me/?text=${encodeURIComponent(shareText + "\n" + itemUrl)}`, "_blank", "noopener");
+      }
     });
 
     document.getElementById("detailEditForm").addEventListener("submit", (e) => {
@@ -960,13 +1005,15 @@
       if (found) return { type: "item", item: found };
     }
 
-    // 2. Direct match on uid, batchNo, or itemId
+    // 2. Direct & partial match on uid, batchNo, itemId, invoiceNo, or itemName
     const lower = text.toLowerCase();
     const direct =
       state.items.find((i) => i.uid.toLowerCase() === lower) ||
       state.items.find((i) => i.batchNo.toLowerCase() === lower) ||
       state.items.find((i) => i.itemId.toLowerCase() === lower) ||
-      state.items.find((i) => i.invoiceNo.toLowerCase() === lower);
+      state.items.find((i) => i.invoiceNo.toLowerCase() === lower) ||
+      state.items.find((i) => i.itemName.toLowerCase() === lower) ||
+      state.items.find((i) => i.itemName.toLowerCase().includes(lower) || i.batchNo.toLowerCase().includes(lower));
 
     if (direct) return { type: "item", item: direct };
 
@@ -984,7 +1031,7 @@
       setTimeout(() => {
         closeModal("scannerModal");
         renderDetailModal(resolved.item, true);
-      }, 350);
+      }, 300);
       return;
     }
 
@@ -997,7 +1044,7 @@
     }
 
     resultEl.className = "scanner-result error";
-    resultEl.textContent = `Decoded "${rawText}", but no matching stock batch was found.`;
+    resultEl.textContent = `Decoded "${rawText}", but no matching medicine/batch was found.`;
     resultEl.classList.remove("hidden");
   }
 
@@ -1017,17 +1064,48 @@
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: "environment" }
+        video: { facingMode: { ideal: "environment" } }
       });
       state.scannerStream = stream;
       video.srcObject = stream;
       await video.play();
       placeholder.classList.add("hidden");
 
+      let nativeDetector = null;
+      if ("BarcodeDetector" in window) {
+        try {
+          nativeDetector = new window.BarcodeDetector({
+            formats: ["qr_code", "code_128", "code_39", "ean_13", "ean_8", "upc_a"]
+          });
+        } catch {
+          nativeDetector = null;
+        }
+      }
+
       const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      let detectingNative = false;
+
       const tick = () => {
         if (!state.scannerStream) return;
         if (video.readyState === video.HAVE_ENOUGH_DATA) {
+          if (nativeDetector && !detectingNative) {
+            detectingNative = true;
+            nativeDetector
+              .detect(video)
+              .then((codes) => {
+                detectingNative = false;
+                if (!state.scannerStream) return;
+                if (codes && codes.length > 0 && codes[0].rawValue) {
+                  stopCameraScanner();
+                  handleDecodedQr(codes[0].rawValue);
+                }
+              })
+              .catch(() => {
+                detectingNative = false;
+                nativeDetector = null;
+              });
+          }
+
           canvas.width = video.videoWidth;
           canvas.height = video.videoHeight;
           ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
@@ -1179,6 +1257,12 @@
         renderDetailModal(found, true);
         return;
       }
+    }
+    if (params.get("scan") === "1") {
+      document.getElementById("scannerResultBanner").classList.add("hidden");
+      openModal("scannerModal");
+      startCameraScanner();
+      return;
     }
     if (window.location.hash && window.location.hash.includes("item=")) {
       const hashUid = new URLSearchParams(window.location.hash.replace(/^#/, "")).get("item");
