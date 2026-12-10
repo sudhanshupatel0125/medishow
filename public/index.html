@@ -8,7 +8,7 @@
     name="description"
     content="Interactive Medical Stock Report Showcase with QR deep-linking, built-in QR scanner, consolidated 20-column ledger, and printable QR inventory labels."
   />
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css?v=4" />
 </head>
 <body>
   <div class="app-shell">
@@ -298,7 +298,7 @@
         <div class="scanner-manual">
           <label for="manualScanInput" class="field-label">Or paste QR text / Item ID / Batch No:</label>
           <div class="manual-row">
-            <input type="text" id="manualScanInput" class="input" placeholder="e.g. 74026 or GH502 or ?item=74026-457E08-8" />
+            <input type="text" id="manualScanInput" class="input" placeholder="e.g. 72354 or 1260781 or B29 TAB" />
             <button type="button" class="btn btn-secondary" id="manualLookupBtn">Open</button>
           </div>
         </div>
@@ -313,7 +313,7 @@
 
   <script src="vendor/qrcode.js"></script>
   <script src="vendor/jsQR.js"></script>
-  <script src="data.js"></script>
-  <script src="showcase.js"></script>
+  <script src="data.js?v=4"></script>
+  <script src="showcase.js?v=4"></script>
 </body>
 </html>
