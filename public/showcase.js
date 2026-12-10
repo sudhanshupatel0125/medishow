@@ -8,7 +8,10 @@
   const state = {
     items: [],
     filteredItems: [],
+    vendorInvoices: [],
+    filteredVendorInvoices: [],
     view: "cards",
+    vendorSubView: "grouped",
     tablePreset: "overview",
     search: "",
     subCategory: "all",
@@ -18,6 +21,7 @@
     detectedLanUrl: "",
     useLanInLocal: false,
     activeItemUid: null,
+    activeVendorName: null,
     scannerStream: null,
     scannerRafId: null
   };
@@ -127,6 +131,8 @@
         itemDescription: override.itemDescription ?? row.itemDescription
       };
     });
+
+    state.vendorInvoices = (window.VENDOR_INVOICE_DATA || []).map((row) => ({ ...row }));
   }
 
   function saveItemEdit(uid, patch) {
@@ -181,6 +187,12 @@
     const base = getActiveBaseUrl();
     const separator = base.includes("?") ? "&" : "?";
     return `${base}${separator}item=${encodeURIComponent(uid)}`;
+  }
+
+  function buildVendorUrl(vendorName) {
+    const base = getActiveBaseUrl();
+    const separator = base.includes("?") ? "&" : "?";
+    return `${base}${separator}vendor=${encodeURIComponent(vendorName)}`;
   }
 
   function buildQrSvg(text, title) {
@@ -343,21 +355,39 @@
 
   function populateFilterControls() {
     const vendorSelect = document.getElementById("vendorFilter");
-    const vendors = new Map();
+    const stockVendors = new Map();
     const subCats = new Set();
 
     state.items.forEach((item) => {
-      vendors.set(item.vendorId, `${item.vendorName} (ID: ${item.vendorId})`);
+      stockVendors.set(item.vendorId, `${item.vendorName} (ID: ${item.vendorId})`);
       subCats.add(item.subCategoryName);
     });
 
-    vendorSelect.innerHTML = '<option value="all">All Vendors (2)</option>';
-    vendors.forEach((label, id) => {
+    const gstVendors = Array.from(new Set(state.vendorInvoices.map((v) => v.vendorName))).sort();
+
+    vendorSelect.innerHTML = '<option value="all">All Vendors (Stock &amp; GST)</option>';
+
+    const stockGroup = document.createElement("optgroup");
+    stockGroup.label = `Stock Report Vendors (${stockVendors.size})`;
+    stockVendors.forEach((label, id) => {
       const opt = document.createElement("option");
       opt.value = id;
       opt.textContent = label;
-      vendorSelect.appendChild(opt);
+      stockGroup.appendChild(opt);
     });
+    vendorSelect.appendChild(stockGroup);
+
+    if (gstVendors.length) {
+      const gstGroup = document.createElement("optgroup");
+      gstGroup.label = `GST Purchase Register (${gstVendors.length})`;
+      gstVendors.forEach((name) => {
+        const opt = document.createElement("option");
+        opt.value = `gst:${name}`;
+        opt.textContent = name;
+        gstGroup.appendChild(opt);
+      });
+      vendorSelect.appendChild(gstGroup);
+    }
 
     const chipGroup = document.getElementById("categoryChips");
     const subList = ["all", ...Array.from(subCats)];
@@ -372,11 +402,17 @@
 
   function applyFilters() {
     const q = state.search.trim().toLowerCase();
+    const isGstVendorFilter = state.vendorId.startsWith("gst:");
+    const gstVendorName = isGstVendorFilter ? state.vendorId.slice(4) : "";
+
     let list = state.items.filter((item) => {
       if (state.subCategory !== "all" && item.subCategoryName !== state.subCategory) {
         return false;
       }
-      if (state.vendorId !== "all" && item.vendorId !== state.vendorId) {
+      if (state.vendorId !== "all" && !isGstVendorFilter && item.vendorId !== state.vendorId) {
+        return false;
+      }
+      if (isGstVendorFilter && item.vendorName.toLowerCase() !== gstVendorName.toLowerCase()) {
         return false;
       }
       if (!q) return true;
@@ -415,6 +451,27 @@
     }
 
     state.filteredItems = list;
+
+    let vendorList = state.vendorInvoices.filter((inv) => {
+      if (isGstVendorFilter && inv.vendorName !== gstVendorName) {
+        return false;
+      }
+      if (!q) return true;
+      const haystack = [
+        inv.uid,
+        inv.invoiceNo,
+        inv.vendorName,
+        inv.gstinNo,
+        inv.invoiceDate,
+        inv.receivingDate,
+        inv.gstType
+      ]
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+
+    state.filteredVendorInvoices = vendorList;
   }
 
   // ---------- Rendering ----------
@@ -428,7 +485,8 @@
       0
     );
     const uniqueIds = new Set(items.map((i) => i.itemId)).size;
-    const uniqueVendors = new Set(items.map((i) => i.vendorId)).size;
+    const gstVendorCount = new Set(state.filteredVendorInvoices.map((v) => v.vendorName)).size;
+    const gstNetTotal = state.filteredVendorInvoices.reduce((s, v) => s + Number(v.netAmount || 0), 0);
     const lowStockCount = items.filter((i) => Number(i.availableQuantity) <= 5).length;
 
     const kpiGrid = document.getElementById("kpiGrid");
@@ -449,13 +507,13 @@
         <div class="kpi-value">${totalUnits} Units</div>
         <div class="kpi-sub">${items.length} Batches • ${uniqueIds} Unique Items</div>
       </button>
-      <button type="button" class="kpi-card clickable" data-eval="vendors" title="Click to view vendor & invoice breakdown">
+      <button type="button" class="kpi-card clickable" data-eval="vendors" title="Click to view all 19 GST vendors, invoices & stock suppliers">
         <div class="kpi-top-row">
-          <div class="kpi-label">Suppliers &amp; Role</div>
+          <div class="kpi-label">Vendors &amp; GST Register</div>
           <span class="kpi-open-pill">Details</span>
         </div>
-        <div class="kpi-value">${uniqueVendors} Vendors</div>
-        <div class="kpi-sub">Pharmacy • General Store Items</div>
+        <div class="kpi-value">${gstVendorCount} GST Vendors</div>
+        <div class="kpi-sub">${state.filteredVendorInvoices.length} Invoices • Net ${formatCurrency(gstNetTotal)}</div>
       </button>
       <button type="button" class="kpi-card clickable" data-eval="health" title="Click to view low stock & expiry timeline">
         <div class="kpi-top-row">
@@ -622,12 +680,20 @@
         </div>
       `;
     } else if (evalType === "vendors") {
-      eyebrow.textContent = "Supplier & Receiving Evaluation";
-      title.textContent = "Vendors, Invoices & Receiving Dates";
-      const byVendor = new Map();
+      eyebrow.textContent = "GST Purchase Register & Stock Suppliers";
+      title.textContent = "All Vendors, GSTIN & Invoice Summary";
+
+      const gstInvoices = state.filteredVendorInvoices;
+      const gstVendors = groupVendorsByName(gstInvoices);
+      const totalInvAmt = gstInvoices.reduce((s, r) => s + Number(r.invoiceAmount || 0), 0);
+      const totalDiscAmt = gstInvoices.reduce((s, r) => s + Number(r.discountAmount || 0), 0);
+      const totalGstAmt = gstInvoices.reduce((s, r) => s + Number(r.gstAmount || 0), 0);
+      const totalNetAmt = gstInvoices.reduce((s, r) => s + Number(r.netAmount || 0), 0);
+
+      const byStockVendor = new Map();
       items.forEach((i) => {
-        if (!byVendor.has(i.vendorId)) {
-          byVendor.set(i.vendorId, {
+        if (!byStockVendor.has(i.vendorId)) {
+          byStockVendor.set(i.vendorId, {
             vendorId: i.vendorId,
             vendorName: i.vendorName,
             batches: 0,
@@ -636,7 +702,7 @@
             invoices: new Set()
           });
         }
-        const v = byVendor.get(i.vendorId);
+        const v = byStockVendor.get(i.vendorId);
         v.batches += 1;
         v.units += Number(i.availableQuantity || 0);
         v.mrpValue += Number(i.mrpValue || 0);
@@ -644,7 +710,58 @@
       });
 
       body.innerHTML = `
-        <div class="eval-table-wrap" style="margin-bottom:16px;">
+        <div class="eval-summary-grid">
+          <div class="eval-stat">
+            <div class="kpi-label">GST Vendors / Invoices</div>
+            <div class="kpi-value" style="font-size:1.25rem;">${gstVendors.length} Vendors / ${gstInvoices.length} Inv</div>
+          </div>
+          <div class="eval-stat">
+            <div class="kpi-label">Total GST (CGST &amp; SGST)</div>
+            <div class="kpi-value" style="color:var(--primary);font-size:1.25rem;">${formatCurrency(totalGstAmt)}</div>
+          </div>
+          <div class="eval-stat">
+            <div class="kpi-label">Total Net Purchase</div>
+            <div class="kpi-value" style="color:var(--success);font-size:1.25rem;">${formatCurrency(totalNetAmt)}</div>
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;flex-wrap:wrap;">
+          <p class="muted-text">Click any GST Vendor below to open their GSTIN, Invoices &amp; QR code (Inv: ${formatCurrency(totalInvAmt)}, Disc: ${formatCurrency(totalDiscAmt)}):</p>
+          <button type="button" class="btn btn-xs btn-primary" id="evalOpenVendorsTabBtn">Open Full Vendors Tab</button>
+        </div>
+        <div class="eval-table-wrap" style="margin-bottom:18px;">
+          <table class="ledger-table">
+            <thead>
+              <tr>
+                <th>VendorName</th>
+                <th>GSTINNo</th>
+                <th class="num">Invoices</th>
+                <th class="num">InvoiceAmt</th>
+                <th class="num">Discount</th>
+                <th class="num">GST</th>
+                <th class="num">NetAmount</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${gstVendors
+                .map(
+                  (v) => `
+                  <tr class="eval-row-clickable" data-eval-open-vendor="${escapeHtml(v.vendorName)}">
+                    <td><strong>${escapeHtml(v.vendorName)}</strong></td>
+                    <td><code>${escapeHtml(v.gstinNo)}</code></td>
+                    <td class="num">${v.invoices.length}</td>
+                    <td class="num">${formatCurrency(v.totalInvoiceAmount)}</td>
+                    <td class="num">${formatCurrency(v.totalDiscountAmount)}</td>
+                    <td class="num">${formatCurrency(v.totalGstAmount)}</td>
+                    <td class="num"><strong>${formatCurrency(v.totalNetAmount)}</strong></td>
+                  </tr>
+                `
+                )
+                .join("")}
+            </tbody>
+          </table>
+        </div>
+        <p class="muted-text" style="margin-bottom:10px;">Stock Report Vendors (from Medical Stock Ledger):</p>
+        <div class="eval-table-wrap">
           <table class="ledger-table">
             <thead>
               <tr>
@@ -657,7 +774,7 @@
               </tr>
             </thead>
             <tbody>
-              ${Array.from(byVendor.values())
+              ${Array.from(byStockVendor.values())
                 .map(
                   (v) => `
                   <tr>
@@ -667,37 +784,6 @@
                     <td class="num">${v.units}</td>
                     <td class="num"><strong>${formatCurrency(v.mrpValue)}</strong></td>
                     <td>${escapeHtml(Array.from(v.invoices).join(", "))}</td>
-                  </tr>
-                `
-                )
-                .join("")}
-            </tbody>
-          </table>
-        </div>
-        <p class="muted-text" style="margin-bottom:10px;">Invoice &amp; Receiving Ledger (click any row for batch details &amp; QR):</p>
-        <div class="eval-table-wrap">
-          <table class="ledger-table">
-            <thead>
-              <tr>
-                <th>InvoiceNo</th>
-                <th>ReceivingNo</th>
-                <th>InvoiceDate</th>
-                <th>ReceivingDate</th>
-                <th>ItemName</th>
-                <th>VendorName</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${items
-                .map(
-                  (i) => `
-                  <tr class="eval-row-clickable" data-eval-open-item="${escapeHtml(i.uid)}">
-                    <td><strong>${escapeHtml(i.invoiceNo)}</strong></td>
-                    <td>#${escapeHtml(i.receivingNo)}</td>
-                    <td>${escapeHtml(i.invoiceDate)}</td>
-                    <td>${escapeHtml(i.receivingDate)}</td>
-                    <td>${escapeHtml(i.itemName)}</td>
-                    <td>${escapeHtml(i.vendorName)}</td>
                   </tr>
                 `
                 )
@@ -1060,10 +1146,370 @@
     `;
   }
 
+  function groupVendorsByName(invoices) {
+    const map = new Map();
+    (invoices || []).forEach((inv) => {
+      if (!map.has(inv.vendorName)) {
+        map.set(inv.vendorName, {
+          vendorName: inv.vendorName,
+          gstinNo: inv.gstinNo,
+          gstType: inv.gstType,
+          invoices: [],
+          totalInvoiceAmount: 0,
+          totalDiscountAmount: 0,
+          totalGstAmount: 0,
+          totalNetAmount: 0
+        });
+      }
+      const g = map.get(inv.vendorName);
+      g.invoices.push(inv);
+      g.totalInvoiceAmount += Number(inv.invoiceAmount || 0);
+      g.totalDiscountAmount += Number(inv.discountAmount || 0);
+      g.totalGstAmount += Number(inv.gstAmount || 0);
+      g.totalNetAmount += Number(inv.netAmount || 0);
+    });
+    return Array.from(map.values()).sort((a, b) => a.vendorName.localeCompare(b.vendorName));
+  }
+
+  function exportVendorsCsv() {
+    const headers = [
+      "RecevingDate",
+      "InvoiceDate",
+      "InvoiceNo",
+      "VendorName",
+      "GSTINNo",
+      "InvoiceAmount",
+      "DiscountAmount",
+      "GSTAmount",
+      "NetAmount",
+      "GSTType",
+      "VendorQRURL"
+    ];
+    const escapeCsv = (val) => {
+      const s = String(val ?? "");
+      if (s.includes(",") || s.includes('"') || s.includes("\n")) {
+        return `"${s.replace(/"/g, '""')}"`;
+      }
+      return s;
+    };
+    const rows = state.filteredVendorInvoices.map((r) =>
+      [
+        r.receivingDate,
+        r.invoiceDate,
+        r.invoiceNo,
+        r.vendorName,
+        r.gstinNo,
+        r.invoiceAmount,
+        r.discountAmount,
+        r.gstAmount,
+        r.netAmount,
+        r.gstType,
+        buildVendorUrl(r.vendorName)
+      ]
+        .map(escapeCsv)
+        .join(",")
+    );
+    const csvContent = [headers.join(","), ...rows].join("\r\n");
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "vendor-gst-purchase-register.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast("Vendor GST Register CSV exported!");
+  }
+
+  function renderVendorsView(invoices) {
+    if (!invoices.length) {
+      return `<div class="empty-state"><h3>No matching vendor invoices found</h3><p>Try clearing search or vendor filter.</p></div>`;
+    }
+
+    const vendors = groupVendorsByName(invoices);
+    const totalInvAmt = invoices.reduce((s, r) => s + Number(r.invoiceAmount || 0), 0);
+    const totalDisc = invoices.reduce((s, r) => s + Number(r.discountAmount || 0), 0);
+    const totalGst = invoices.reduce((s, r) => s + Number(r.gstAmount || 0), 0);
+    const totalNet = invoices.reduce((s, r) => s + Number(r.netAmount || 0), 0);
+
+    const headerControls = `
+      <div class="table-controls" style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-md);margin-bottom:16px;">
+        <div style="font-size:0.86rem;font-weight:600;color:var(--text);">
+          GST Purchase Register: <strong>${vendors.length} Vendors</strong> • <strong>${invoices.length} Invoices</strong>
+          <span style="color:var(--text-subtle);font-weight:500;margin-left:8px;">
+            (Inv: ${formatCurrency(totalInvAmt)} | Disc: ${formatCurrency(totalDisc)} | GST: ${formatCurrency(totalGst)} | Net: <strong style="color:var(--primary)">${formatCurrency(totalNet)}</strong>)
+          </span>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <div class="view-tabs">
+            <button type="button" class="view-tab ${state.vendorSubView === "grouped" ? "active" : ""}" data-vendor-subview="grouped">By Vendor (${vendors.length})</button>
+            <button type="button" class="view-tab ${state.vendorSubView === "invoices" ? "active" : ""}" data-vendor-subview="invoices">All Invoices (${invoices.length})</button>
+          </div>
+          <button type="button" class="btn btn-sm btn-secondary" id="exportVendorsCsvBtn">Export Vendors CSV</button>
+        </div>
+      </div>
+    `;
+
+    if (state.vendorSubView === "invoices") {
+      return `
+        ${headerControls}
+        <div class="table-shell">
+          <div class="table-scroll">
+            <table class="ledger-table">
+              <thead>
+                <tr>
+                  <th>Action</th>
+                  <th>RecevingDate</th>
+                  <th>InvoiceDate</th>
+                  <th>InvoiceNo</th>
+                  <th>VendorName</th>
+                  <th>GSTINNo</th>
+                  <th class="num">InvoiceAmount</th>
+                  <th class="num">DiscountAmount</th>
+                  <th class="num">GSTAmount</th>
+                  <th class="num">NetAmount</th>
+                  <th>GSTType</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${invoices
+                  .map(
+                    (r) => `
+                    <tr>
+                      <td>
+                        <button type="button" class="btn btn-xs btn-primary" data-open-vendor="${escapeHtml(r.vendorName)}">Vendor QR</button>
+                      </td>
+                      <td>${escapeHtml(r.receivingDate)}</td>
+                      <td>${escapeHtml(r.invoiceDate)}</td>
+                      <td><strong>${escapeHtml(r.invoiceNo)}</strong></td>
+                      <td><strong>${escapeHtml(r.vendorName)}</strong></td>
+                      <td><code>${escapeHtml(r.gstinNo)}</code></td>
+                      <td class="num">${formatCurrency(r.invoiceAmount)}</td>
+                      <td class="num">${formatCurrency(r.discountAmount)}</td>
+                      <td class="num">${formatCurrency(r.gstAmount)}</td>
+                      <td class="num"><strong>${formatCurrency(r.netAmount)}</strong></td>
+                      <td><span class="badge badge-teal">${escapeHtml(r.gstType)}</span></td>
+                    </tr>
+                  `
+                  )
+                  .join("")}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    return `
+      ${headerControls}
+      <div class="cards-grid">
+        ${vendors
+          .map((v) => {
+            const vendorUrl = buildVendorUrl(v.vendorName);
+            const qrSvg = buildQrSvg(vendorUrl, `QR for ${v.vendorName}`);
+            return `
+              <article class="stock-card">
+                <div class="card-head">
+                  <div class="card-visual" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M3 21h18M5 21V7l7-4 7 4v14"/>
+                      <path d="M9 9h6M9 13h6M9 17h4"/>
+                    </svg>
+                  </div>
+                  <div class="card-title-wrap">
+                    <div class="card-badges">
+                      <span class="badge badge-teal">${escapeHtml(v.gstType)}</span>
+                      <span class="badge badge-green">${v.invoices.length} Invoice${v.invoices.length > 1 ? "s" : ""}</span>
+                    </div>
+                    <h3 class="card-title">${escapeHtml(v.vendorName)}</h3>
+                    <div class="card-sub">GSTIN: <code>${escapeHtml(v.gstinNo)}</code></div>
+                  </div>
+                </div>
+
+                <div class="card-pricing">
+                  <div>
+                    <div class="metric-label">Invoice Amt</div>
+                    <div class="metric-val">${formatCurrency(v.totalInvoiceAmount)}</div>
+                  </div>
+                  <div>
+                    <div class="metric-label">GST / Disc</div>
+                    <div class="metric-val" style="font-size:0.84rem;">+${formatCurrency(v.totalGstAmount)} / -${formatCurrency(v.totalDiscountAmount)}</div>
+                  </div>
+                  <div>
+                    <div class="metric-label">Net Total</div>
+                    <div class="metric-val highlight">${formatCurrency(v.totalNetAmount)}</div>
+                  </div>
+                </div>
+
+                <div class="card-specs">
+                  <div class="spec-item" style="grid-column: 1 / -1">
+                    <div class="spec-k">Invoices (${v.invoices.length})</div>
+                    <div class="spec-v" style="white-space:normal;">
+                      ${v.invoices.map((inv) => `${escapeHtml(inv.invoiceNo)} (${formatCurrency(inv.netAmount)})`).join(" • ")}
+                    </div>
+                  </div>
+                </div>
+
+                <div class="card-qr-strip">
+                  <div class="qr-thumb-box" data-open-vendor="${escapeHtml(v.vendorName)}" title="Click to open vendor invoices &amp; QR">
+                    <div class="qr-thumb">${qrSvg}</div>
+                    <div class="qr-thumb-meta">
+                      <strong>Vendor QR</strong>
+                      Opens GST ledger
+                    </div>
+                  </div>
+                  <div class="card-actions">
+                    <button type="button" class="btn btn-sm btn-secondary" data-download-vendor-qr="${escapeHtml(v.vendorName)}">QR PNG</button>
+                    <button type="button" class="btn btn-sm btn-primary" data-open-vendor="${escapeHtml(v.vendorName)}">Details</button>
+                  </div>
+                </div>
+              </article>
+            `;
+          })
+          .join("")}
+      </div>
+    `;
+  }
+
+  function openVendorModal(vendorName, shouldOpen = true) {
+    const matchedInvoices = state.vendorInvoices.filter(
+      (v) => v.vendorName.toLowerCase() === String(vendorName || "").toLowerCase()
+    );
+    if (!matchedInvoices.length) return;
+
+    const canonicalName = matchedInvoices[0].vendorName;
+    state.activeItemUid = null;
+    state.activeVendorName = canonicalName;
+    syncUrlParam(null, canonicalName);
+
+    const vendorUrl = buildVendorUrl(canonicalName);
+    const qrSvg = buildQrSvg(vendorUrl, `QR for ${canonicalName}`);
+    const totalInv = matchedInvoices.reduce((s, r) => s + Number(r.invoiceAmount || 0), 0);
+    const totalDisc = matchedInvoices.reduce((s, r) => s + Number(r.discountAmount || 0), 0);
+    const totalGst = matchedInvoices.reduce((s, r) => s + Number(r.gstAmount || 0), 0);
+    const totalNet = matchedInvoices.reduce((s, r) => s + Number(r.netAmount || 0), 0);
+
+    document.getElementById("detailModalEyebrow").textContent =
+      `GST Vendor Profile • ${matchedInvoices[0].gstType}`;
+    document.getElementById("detailModalTitle").textContent = canonicalName;
+
+    const body = document.getElementById("detailModalBody");
+    body.innerHTML = `
+      <div class="verified-strip">
+        <div class="verified-strip-left">
+          <span class="verified-icon" aria-hidden="true">&#10003;</span>
+          <div>
+            <strong>GSTIN: ${escapeHtml(matchedInvoices[0].gstinNo)}</strong>
+            <span>${matchedInvoices.length} Purchase Invoice${matchedInvoices.length > 1 ? "s" : ""} • Net Total ${formatCurrency(totalNet)}</span>
+          </div>
+        </div>
+        <div class="verified-strip-actions">
+          <button type="button" class="btn btn-xs btn-primary" id="vendorModalBrowseBtn">All Vendors</button>
+          <button type="button" class="btn btn-xs btn-secondary" id="modalViewAllBtn">Close</button>
+        </div>
+      </div>
+
+      <div class="detail-layout">
+        <div class="detail-panel">
+          <div class="eval-summary-grid" style="margin-bottom:14px;">
+            <div class="eval-stat" style="background:#fff;">
+              <div class="kpi-label">Invoice Total</div>
+              <div class="kpi-value" style="font-size:1.15rem;">${formatCurrency(totalInv)}</div>
+            </div>
+            <div class="eval-stat" style="background:#fff;">
+              <div class="kpi-label">Discount / GST</div>
+              <div class="kpi-value" style="font-size:1.05rem;">-${formatCurrency(totalDisc)} / +${formatCurrency(totalGst)}</div>
+            </div>
+            <div class="eval-stat" style="background:#fff;">
+              <div class="kpi-label">Net Amount</div>
+              <div class="kpi-value" style="color:var(--primary);font-size:1.15rem;">${formatCurrency(totalNet)}</div>
+            </div>
+          </div>
+
+          <div class="eval-table-wrap" style="background:#fff;">
+            <table class="ledger-table">
+              <thead>
+                <tr>
+                  <th>InvoiceNo</th>
+                  <th>InvoiceDate</th>
+                  <th>RecevingDate</th>
+                  <th class="num">InvAmt</th>
+                  <th class="num">Disc</th>
+                  <th class="num">GST</th>
+                  <th class="num">NetAmt</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${matchedInvoices
+                  .map(
+                    (inv) => `
+                    <tr>
+                      <td><strong>${escapeHtml(inv.invoiceNo)}</strong></td>
+                      <td>${escapeHtml(inv.invoiceDate)}</td>
+                      <td>${escapeHtml(inv.receivingDate)}</td>
+                      <td class="num">${formatCurrency(inv.invoiceAmount)}</td>
+                      <td class="num">${formatCurrency(inv.discountAmount)}</td>
+                      <td class="num">${formatCurrency(inv.gstAmount)}</td>
+                      <td class="num"><strong>${formatCurrency(inv.netAmount)}</strong></td>
+                    </tr>
+                  `
+                  )
+                  .join("")}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="detail-qr-card">
+          <div style="font-weight:700;font-size:0.95rem;">Scan for Vendor GST Ledger</div>
+          <div class="detail-qr-stage">${qrSvg}</div>
+          <div class="url-pill">${escapeHtml(vendorUrl)}</div>
+          <div class="modal-actions-row">
+            <button type="button" class="btn btn-sm btn-primary" id="vendorDownloadQrBtn">Download QR PNG</button>
+            <button type="button" class="btn btn-sm btn-secondary" id="vendorCopyLinkBtn">Copy Link</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    document.getElementById("vendorModalBrowseBtn").addEventListener("click", () => {
+      closeModal("detailModal");
+      state.view = "vendors";
+      document.querySelectorAll(".view-tab[data-view]").forEach((t) => {
+        t.classList.toggle("active", t.dataset.view === "vendors");
+      });
+      renderCurrentView();
+    });
+
+    document.getElementById("modalViewAllBtn").addEventListener("click", () => {
+      closeModal("detailModal");
+    });
+
+    document.getElementById("vendorDownloadQrBtn").addEventListener("click", () => {
+      downloadQrPng(vendorUrl, `QR-VENDOR-${canonicalName.replace(/[^a-z0-9]+/gi, "-")}.png`, [
+        canonicalName,
+        `GSTIN: ${matchedInvoices[0].gstinNo} | ${matchedInvoices.length} Invoices`,
+        `Net Purchase: ${formatCurrency(totalNet)}`
+      ]);
+    });
+
+    document.getElementById("vendorCopyLinkBtn").addEventListener("click", () => {
+      copyToClipboard(vendorUrl, "Vendor showcase link copied!");
+    });
+
+    if (shouldOpen) {
+      openModal("detailModal");
+    }
+  }
+
   function renderCurrentView() {
     renderKPIs();
-    document.getElementById("resultsMeta").textContent =
-      `Showing ${state.filteredItems.length} of ${state.items.length} batches`;
+    const resultsMeta = document.getElementById("resultsMeta");
+    if (state.view === "vendors") {
+      const vCount = new Set(state.filteredVendorInvoices.map((v) => v.vendorName)).size;
+      resultsMeta.textContent = `Showing ${vCount} vendors (${state.filteredVendorInvoices.length} of ${state.vendorInvoices.length} GST invoices)`;
+    } else {
+      resultsMeta.textContent = `Showing ${state.filteredItems.length} of ${state.items.length} batches`;
+    }
 
     const container = document.getElementById("viewContainer");
     if (state.view === "cards") {
@@ -1072,6 +1518,8 @@
       container.innerHTML = renderGroupedView(state.filteredItems);
     } else if (state.view === "table") {
       container.innerHTML = renderTableView(state.filteredItems);
+    } else if (state.view === "vendors") {
+      container.innerHTML = renderVendorsView(state.filteredVendorInvoices);
     } else if (state.view === "labels") {
       container.innerHTML = renderLabelsView(state.filteredItems);
     }
@@ -1083,6 +1531,8 @@
     if (state.activeItemUid) {
       const item = state.items.find((i) => i.uid === state.activeItemUid);
       if (item) renderDetailModal(item, false);
+    } else if (state.activeVendorName) {
+      openVendorModal(state.activeVendorName, false);
     }
   }
 
@@ -1101,27 +1551,34 @@
     }
     if (id === "detailModal") {
       state.activeItemUid = null;
-      syncUrlParam(null);
+      state.activeVendorName = null;
+      syncUrlParam(null, null);
     }
     if (id === "scannerModal") {
       stopCameraScanner();
     }
   }
 
-  function syncUrlParam(uid) {
+  function syncUrlParam(uid, vendorName) {
     if (window.location.protocol !== "http:" && window.location.protocol !== "https:") return;
     const url = new URL(window.location.href);
     if (uid) {
       url.searchParams.set("item", uid);
+      url.searchParams.delete("vendor");
+    } else if (vendorName) {
+      url.searchParams.set("vendor", vendorName);
+      url.searchParams.delete("item");
     } else {
       url.searchParams.delete("item");
+      url.searchParams.delete("vendor");
     }
     window.history.replaceState({}, "", url.toString());
   }
 
   function renderDetailModal(item, shouldOpen = true) {
+    state.activeVendorName = null;
     state.activeItemUid = item.uid;
-    syncUrlParam(item.uid);
+    syncUrlParam(item.uid, null);
 
     const itemUrl = buildItemUrl(item.uid);
     const qrSvg = buildQrSvg(itemUrl, `QR for ${item.itemName}`);
@@ -1306,7 +1763,7 @@
     const text = String(rawText || "").trim();
     if (!text) return null;
 
-    // 1. Check URL query parameter ?item=... or #item=...
+    // 1. Check URL query parameters ?item=... or ?vendor=...
     try {
       const parsed = new URL(text);
       const qUid = parsed.searchParams.get("item");
@@ -1314,12 +1771,18 @@
         const found = findItemByUidOrAlias(qUid);
         if (found) return { type: "item", item: found };
       }
+      const qVendor = parsed.searchParams.get("vendor");
+      if (qVendor) {
+        const vMatch = state.vendorInvoices.find(
+          (v) => v.vendorName.toLowerCase() === qVendor.toLowerCase()
+        );
+        if (vMatch) return { type: "vendor", vendorName: vMatch.vendorName };
+      }
       if (parsed.hash && parsed.hash.includes("item=")) {
         const hashUid = new URLSearchParams(parsed.hash.replace(/^#/, "")).get("item");
         const found = findItemByUidOrAlias(hashUid);
         if (found) return { type: "item", item: found };
       }
-      // If QR points to main showcase URL
       if (parsed.pathname === "/" || parsed.pathname.endsWith("index.html")) {
         return { type: "home", url: text };
       }
@@ -1334,7 +1797,16 @@
       if (found) return { type: "item", item: found };
     }
 
-    // 2. Direct & partial match on uid, batchNo, itemId, invoiceNo, or itemName
+    const matchVendorQuery = text.match(/vendor=([^&\s]+)/i);
+    if (matchVendorQuery) {
+      const vName = decodeURIComponent(matchVendorQuery[1]);
+      const vMatch = state.vendorInvoices.find(
+        (v) => v.vendorName.toLowerCase() === vName.toLowerCase()
+      );
+      if (vMatch) return { type: "vendor", vendorName: vMatch.vendorName };
+    }
+
+    // 2. Direct & partial match on stock items
     const lower = text.toLowerCase();
     const direct =
       state.items.find((i) => i.uid.toLowerCase() === lower) ||
@@ -1345,6 +1817,17 @@
       state.items.find((i) => i.itemName.toLowerCase().includes(lower) || i.batchNo.toLowerCase().includes(lower));
 
     if (direct) return { type: "item", item: direct };
+
+    // 3. Direct & partial match on GST vendors / GSTIN / GST invoices
+    const vendorMatch =
+      state.vendorInvoices.find((v) => v.invoiceNo.toLowerCase() === lower) ||
+      state.vendorInvoices.find((v) => v.gstinNo.toLowerCase() === lower) ||
+      state.vendorInvoices.find((v) => v.vendorName.toLowerCase() === lower) ||
+      state.vendorInvoices.find(
+        (v) => v.vendorName.toLowerCase().includes(lower) || v.gstinNo.toLowerCase().includes(lower)
+      );
+
+    if (vendorMatch) return { type: "vendor", vendorName: vendorMatch.vendorName };
 
     return null;
   }
@@ -1364,6 +1847,17 @@
       return;
     }
 
+    if (resolved && resolved.type === "vendor") {
+      resultEl.className = "scanner-result";
+      resultEl.textContent = `Matched Vendor: ${resolved.vendorName} — Opening GST Ledger...`;
+      resultEl.classList.remove("hidden");
+      setTimeout(() => {
+        closeModal("scannerModal");
+        openVendorModal(resolved.vendorName, true);
+      }, 300);
+      return;
+    }
+
     if (resolved && resolved.type === "home") {
       resultEl.className = "scanner-result";
       resultEl.textContent = "Matched Main Medical Stock Showcase QR!";
@@ -1373,7 +1867,7 @@
     }
 
     resultEl.className = "scanner-result error";
-    resultEl.textContent = `Decoded "${rawText}", but no matching medicine/batch was found.`;
+    resultEl.textContent = `Decoded "${rawText}", but no matching medicine/vendor was found.`;
     resultEl.classList.remove("hidden");
   }
 
@@ -1587,6 +2081,16 @@
         return;
       }
     }
+    const vendorParam = params.get("vendor");
+    if (vendorParam) {
+      const vMatch = state.vendorInvoices.find(
+        (v) => v.vendorName.toLowerCase() === vendorParam.toLowerCase()
+      );
+      if (vMatch) {
+        openVendorModal(vMatch.vendorName, true);
+        return;
+      }
+    }
     if (params.get("scan") === "1") {
       document.getElementById("scannerResultBanner").classList.add("hidden");
       openModal("scannerModal");
@@ -1613,12 +2117,30 @@
     });
 
     document.getElementById("evalModalBody").addEventListener("click", (e) => {
-      const row = e.target.closest("[data-eval-open-item]");
-      if (!row) return;
-      const item = findItemByUidOrAlias(row.dataset.evalOpenItem);
-      if (item) {
+      const itemRow = e.target.closest("[data-eval-open-item]");
+      if (itemRow) {
+        const item = findItemByUidOrAlias(itemRow.dataset.evalOpenItem);
+        if (item) {
+          closeModal("evalModal");
+          renderDetailModal(item, true);
+        }
+        return;
+      }
+
+      const vendorRow = e.target.closest("[data-eval-open-vendor]");
+      if (vendorRow) {
         closeModal("evalModal");
-        renderDetailModal(item, true);
+        openVendorModal(vendorRow.dataset.evalOpenVendor, true);
+        return;
+      }
+
+      if (e.target.id === "evalOpenVendorsTabBtn") {
+        closeModal("evalModal");
+        state.view = "vendors";
+        document.querySelectorAll(".view-tab[data-view]").forEach((t) => {
+          t.classList.toggle("active", t.dataset.view === "vendors");
+        });
+        renderCurrentView();
       }
     });
 
@@ -1643,6 +2165,12 @@
 
     document.getElementById("vendorFilter").addEventListener("change", (e) => {
       state.vendorId = e.target.value;
+      if (state.vendorId.startsWith("gst:") && state.view !== "vendors") {
+        state.view = "vendors";
+        document.querySelectorAll(".view-tab[data-view]").forEach((t) => {
+          t.classList.toggle("active", t.dataset.view === "vendors");
+        });
+      }
       applyFiltersAndRender();
     });
 
@@ -1687,6 +2215,37 @@
       if (openEl) {
         const item = state.items.find((i) => i.uid === openEl.dataset.openItem);
         if (item) renderDetailModal(item, true);
+        return;
+      }
+
+      const openVendorEl = e.target.closest("[data-open-vendor]");
+      if (openVendorEl) {
+        openVendorModal(openVendorEl.dataset.openVendor, true);
+        return;
+      }
+
+      const dlVendorQr = e.target.closest("[data-download-vendor-qr]");
+      if (dlVendorQr) {
+        const vName = dlVendorQr.dataset.downloadVendorQr;
+        const vInvoices = state.vendorInvoices.filter((v) => v.vendorName === vName);
+        const totalNet = vInvoices.reduce((s, r) => s + Number(r.netAmount || 0), 0);
+        downloadQrPng(buildVendorUrl(vName), `QR-VENDOR-${vName.replace(/[^a-z0-9]+/gi, "-")}.png`, [
+          vName,
+          `GSTIN: ${vInvoices[0]?.gstinNo || ""} | ${vInvoices.length} Invoices`,
+          `Net Purchase: ${formatCurrency(totalNet)}`
+        ]);
+        return;
+      }
+
+      const vendorSubBtn = e.target.closest("[data-vendor-subview]");
+      if (vendorSubBtn) {
+        state.vendorSubView = vendorSubBtn.dataset.vendorSubview;
+        renderCurrentView();
+        return;
+      }
+
+      if (e.target.id === "exportVendorsCsvBtn") {
+        exportVendorsCsv();
         return;
       }
 
