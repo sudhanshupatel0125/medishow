@@ -1,0 +1,1396 @@
+(function () {
+  "use strict";
+
+  const STORAGE_EDITS_KEY = "medivault_stock_edits_v1";
+  const STORAGE_BASE_URL_KEY = "medivault_qr_base_url_v1";
+
+  const state = {
+    items: [],
+    filteredItems: [],
+    view: "cards",
+    tablePreset: "overview",
+    search: "",
+    subCategory: "all",
+    vendorId: "all",
+    sort: "default",
+    customBaseUrl: localStorage.getItem(STORAGE_BASE_URL_KEY) || "",
+    detectedLanUrl: "",
+    activeItemUid: null,
+    scannerStream: null,
+    scannerRafId: null
+  };
+
+  // ---------- Utilities ----------
+
+  function escapeHtml(value) {
+    return String(value ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function formatCurrency(num) {
+    const val = Number(num) || 0;
+    return "₹" + val.toLocaleString("en-IN", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2
+    });
+  }
+
+  function isTruncated(val) {
+    return !val || String(val).trim() === "########";
+  }
+
+  function formatDateCell(val) {
+    if (isTruncated(val)) {
+      return '<span class="truncated-flag" title="Truncated in source Excel PDF export">######## (Not shown)</span>';
+    }
+    return escapeHtml(val);
+  }
+
+  function showToast(message) {
+    const toast = document.getElementById("toast");
+    toast.textContent = message;
+    toast.classList.remove("hidden");
+    clearTimeout(showToast._timer);
+    showToast._timer = setTimeout(() => {
+      toast.classList.add("hidden");
+    }, 2800);
+  }
+
+  function copyToClipboard(text, successMsg) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(
+        () => showToast(successMsg || "Copied to clipboard"),
+        () => fallbackCopy(text, successMsg)
+      );
+    } else {
+      fallbackCopy(text, successMsg);
+    }
+  }
+
+  function fallbackCopy(text, successMsg) {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      document.execCommand("copy");
+      showToast(successMsg || "Copied to clipboard");
+    } catch {
+      showToast("Copy failed — please copy manually");
+    }
+    document.body.removeChild(ta);
+  }
+
+  // ---------- Data Initialization & Edits ----------
+
+  function loadStockData() {
+    let edits = {};
+    try {
+      edits = JSON.parse(localStorage.getItem(STORAGE_EDITS_KEY) || "{}");
+    } catch {
+      edits = {};
+    }
+
+    state.items = (window.INITIAL_STOCK_DATA || []).map((row) => {
+      const override = edits[row.uid] || {};
+      return {
+        ...row,
+        expiryDate: override.expiryDate ?? row.expiryDate,
+        invoiceDate: override.invoiceDate ?? row.invoiceDate,
+        receivingDate: override.receivingDate ?? row.receivingDate,
+        itemDescription: override.itemDescription ?? row.itemDescription
+      };
+    });
+  }
+
+  function saveItemEdit(uid, patch) {
+    let edits = {};
+    try {
+      edits = JSON.parse(localStorage.getItem(STORAGE_EDITS_KEY) || "{}");
+    } catch {
+      edits = {};
+    }
+    edits[uid] = { ...(edits[uid] || {}), ...patch };
+    localStorage.setItem(STORAGE_EDITS_KEY, JSON.stringify(edits));
+    loadStockData();
+    applyFiltersAndRender();
+  }
+
+  function resetAllEdits() {
+    localStorage.removeItem(STORAGE_EDITS_KEY);
+    loadStockData();
+    applyFiltersAndRender();
+    showToast("Restored original PDF stock report data");
+  }
+
+  // ---------- Base URL & QR Generation ----------
+
+  function normalizeBaseUrl(url) {
+    if (!url) return "";
+    return url.trim().replace(/\/+$/, "");
+  }
+
+  function getActiveBaseUrl() {
+    if (state.customBaseUrl) {
+      return normalizeBaseUrl(state.customBaseUrl);
+    }
+    const { protocol, hostname, origin, pathname } = window.location;
+    if (protocol === "http:" || protocol === "https:") {
+      const isLocalhost = hostname === "localhost" || hostname === "127.0.0.1";
+      if (isLocalhost && state.detectedLanUrl) {
+        const cleanPath = pathname.endsWith("/index.html")
+          ? pathname.slice(0, -"/index.html".length)
+          : pathname.replace(/\/+$/, "");
+        return state.detectedLanUrl + (cleanPath && cleanPath !== "/" ? cleanPath : "");
+      }
+      const cleanPath = pathname.endsWith("/index.html")
+        ? pathname.slice(0, -"/index.html".length)
+        : pathname.replace(/\/+$/, "");
+      return origin + (cleanPath && cleanPath !== "/" ? cleanPath : "");
+    }
+    return window.location.href.split("?")[0].split("#")[0];
+  }
+
+  function buildItemUrl(uid) {
+    const base = getActiveBaseUrl();
+    const separator = base.includes("?") ? "&" : "?";
+    return `${base}${separator}item=${encodeURIComponent(uid)}`;
+  }
+
+  function buildQrSvg(text, title) {
+    if (typeof window.qrcode !== "function") {
+      return '<div style="font-size:11px;color:#dc2626">QR lib missing</div>';
+    }
+    const qr = window.qrcode(0, "M");
+    qr.addData(text);
+    qr.make();
+    return qr.createSvgTag({
+      cellSize: 5,
+      margin: 4,
+      scalable: true,
+      title: title || "QR Code"
+    });
+  }
+
+  function downloadQrPng(text, filename, captionLines) {
+    if (typeof window.qrcode !== "function") {
+      showToast("QR library unavailable");
+      return;
+    }
+    const qr = window.qrcode(0, "M");
+    qr.addData(text);
+    qr.make();
+
+    const modules = qr.getModuleCount();
+    const scale = 10;
+    const quiet = 24;
+    const qrSize = modules * scale + quiet * 2;
+    const headerHeight = captionLines && captionLines.length ? 86 : 0;
+
+    const canvas = document.createElement("canvas");
+    canvas.width = qrSize;
+    canvas.height = qrSize + headerHeight;
+    const ctx = canvas.getContext("2d");
+
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    for (let r = 0; r < modules; r++) {
+      for (let c = 0; c < modules; c++) {
+        ctx.fillStyle = qr.isDark(r, c) ? "#0f172a" : "#ffffff";
+        ctx.fillRect(quiet + c * scale, quiet + r * scale, scale, scale);
+      }
+    }
+
+    if (captionLines && captionLines.length) {
+      ctx.fillStyle = "#e2e8f0";
+      ctx.fillRect(20, qrSize - 4, canvas.width - 40, 1);
+
+      ctx.fillStyle = "#0f172a";
+      ctx.textAlign = "center";
+      ctx.font = "bold 17px sans-serif";
+      ctx.fillText(captionLines[0] || "", canvas.width / 2, qrSize + 24, canvas.width - 28);
+
+      ctx.fillStyle = "#0f766e";
+      ctx.font = "bold 14px sans-serif";
+      ctx.fillText(captionLines[1] || "", canvas.width / 2, qrSize + 48, canvas.width - 28);
+
+      ctx.fillStyle = "#64748b";
+      ctx.font = "12px sans-serif";
+      ctx.fillText(captionLines[2] || "", canvas.width / 2, qrSize + 68, canvas.width - 28);
+    }
+
+    const link = document.createElement("a");
+    link.download = filename || "stock-qr.png";
+    link.href = canvas.toDataURL("image/png");
+    link.click();
+    showToast("QR PNG downloaded");
+  }
+
+  async function detectNetworkInfo() {
+    if (window.location.protocol === "file:") {
+      updateQrBanner();
+      return;
+    }
+    try {
+      const res = await fetch("/api/network-info", { cache: "no-store" });
+      if (res.ok) {
+        const data = await res.json();
+        if (data && data.lanUrl) {
+          state.detectedLanUrl = data.lanUrl;
+        }
+      }
+    } catch {
+      // Static hosting without Node server; safe to ignore
+    }
+    updateQrBanner();
+    renderCurrentView();
+  }
+
+  function updateQrBanner() {
+    const activeUrl = getActiveBaseUrl();
+    const display = document.getElementById("activeBaseUrlDisplay");
+    const hint = document.getElementById("qrBannerHint");
+    const dot = document.getElementById("qrStatusDot");
+    const input = document.getElementById("customBaseUrlInput");
+
+    display.textContent = activeUrl;
+    if (input && !input.value && state.customBaseUrl) {
+      input.value = state.customBaseUrl;
+    }
+
+    if (activeUrl.startsWith("file:")) {
+      dot.classList.add("warn");
+      hint.textContent = "Opened via file:// — run `node server.js` or set a hosted URL so phone cameras can open scanned QRs.";
+    } else if (activeUrl.includes("localhost") || activeUrl.includes("127.0.0.1")) {
+      dot.classList.add("warn");
+      hint.textContent = "Localhost active — set your LAN IP or hosted URL for mobile camera scanning.";
+    } else if (state.detectedLanUrl && activeUrl.startsWith(state.detectedLanUrl)) {
+      dot.classList.remove("warn");
+      hint.textContent = "Same Wi-Fi mobile scanning ready!";
+    } else {
+      dot.classList.remove("warn");
+      hint.textContent = "Scannable deep-links active";
+    }
+  }
+
+  // ---------- Visual Icons by SubCategory ----------
+
+  function getCategoryClass(subCat) {
+    const s = String(subCat || "").toLowerCase();
+    if (s.includes("pop")) return "cat-pop";
+    if (s.includes("surgical")) return "cat-surgical";
+    if (s.includes("cotton")) return "cat-cotton";
+    return "cat-cast";
+  }
+
+  function getCategorySvg(subCat) {
+    const s = String(subCat || "").toLowerCase();
+    if (s.includes("pop")) {
+      return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="6" width="16" height="12" rx="3"/>
+        <path d="M9 6v12M15 6v12M7 10h2M7 14h2"/>
+      </svg>`;
+    }
+    if (s.includes("surgical")) {
+      return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 5v14M5 12h14"/>
+        <rect x="3" y="3" width="18" height="18" rx="4"/>
+      </svg>`;
+    }
+    if (s.includes("cotton")) {
+      return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="10" cy="12" rx="5" ry="7"/>
+        <path d="M10 5h7a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-7"/>
+        <circle cx="10" cy="12" r="2"/>
+      </svg>`;
+    }
+    return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M7 4h10l2 5-3 11H8L5 9l2-5z"/>
+      <path d="M8 10h8M9 14h6"/>
+    </svg>`;
+  }
+
+  // ---------- Filtering & Sorting ----------
+
+  function populateFilterControls() {
+    const vendorSelect = document.getElementById("vendorFilter");
+    const vendors = new Map();
+    const subCats = new Set();
+
+    state.items.forEach((item) => {
+      vendors.set(item.vendorId, `${item.vendorName} (ID: ${item.vendorId})`);
+      subCats.add(item.subCategoryName);
+    });
+
+    vendorSelect.innerHTML = '<option value="all">All Vendors (2)</option>';
+    vendors.forEach((label, id) => {
+      const opt = document.createElement("option");
+      opt.value = id;
+      opt.textContent = label;
+      vendorSelect.appendChild(opt);
+    });
+
+    const chipGroup = document.getElementById("categoryChips");
+    const subList = ["all", ...Array.from(subCats)];
+    chipGroup.innerHTML = subList
+      .map((cat) => {
+        const label = cat === "all" ? "All Categories" : cat.toUpperCase();
+        const activeClass = state.subCategory === cat ? "active" : "";
+        return `<button type="button" class="chip ${activeClass}" data-subcat="${escapeHtml(cat)}">${escapeHtml(label)}</button>`;
+      })
+      .join("");
+  }
+
+  function applyFilters() {
+    const q = state.search.trim().toLowerCase();
+    let list = state.items.filter((item) => {
+      if (state.subCategory !== "all" && item.subCategoryName !== state.subCategory) {
+        return false;
+      }
+      if (state.vendorId !== "all" && item.vendorId !== state.vendorId) {
+        return false;
+      }
+      if (!q) return true;
+      const haystack = [
+        item.uid,
+        item.itemId,
+        item.itemName,
+        item.batchNo,
+        item.invoiceNo,
+        item.receivingNo,
+        item.vendorName,
+        item.vendorId,
+        item.manufacturerName,
+        item.subCategoryName,
+        item.categoryName,
+        item.expiryDate
+      ]
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+
+    const sortMode = state.sort;
+    if (sortMode === "mrpValueDesc") {
+      list = [...list].sort((a, b) => b.mrpValue - a.mrpValue);
+    } else if (sortMode === "mrpDesc") {
+      list = [...list].sort((a, b) => b.mrp - a.mrp);
+    } else if (sortMode === "qtyAsc") {
+      list = [...list].sort((a, b) => a.availableQuantity - b.availableQuantity);
+    } else if (sortMode === "qtyDesc") {
+      list = [...list].sort((a, b) => b.availableQuantity - a.availableQuantity);
+    } else if (sortMode === "nameAsc") {
+      list = [...list].sort((a, b) => a.itemName.localeCompare(b.itemName));
+    }
+
+    state.filteredItems = list;
+  }
+
+  // ---------- Rendering ----------
+
+  function renderKPIs() {
+    const items = state.filteredItems;
+    const totalUnits = items.reduce((sum, i) => sum + Number(i.availableQuantity || 0), 0);
+    const totalMrpValue = items.reduce((sum, i) => sum + Number(i.mrpValue || 0), 0);
+    const totalCost = items.reduce(
+      (sum, i) => sum + Number(i.availableQuantity || 0) * Number(i.rate || 0),
+      0
+    );
+    const uniqueIds = new Set(items.map((i) => i.itemId)).size;
+    const uniqueVendors = new Set(items.map((i) => i.vendorId)).size;
+    const lowStockCount = items.filter((i) => Number(i.availableQuantity) <= 5).length;
+
+    const kpiGrid = document.getElementById("kpiGrid");
+    kpiGrid.innerHTML = `
+      <div class="kpi-card">
+        <div class="kpi-label">Total MRP Valuation</div>
+        <div class="kpi-value" style="color:var(--primary)">${formatCurrency(totalMrpValue)}</div>
+        <div class="kpi-sub">Purchase Cost: ${formatCurrency(totalCost)}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Available Stock</div>
+        <div class="kpi-value">${totalUnits} Units</div>
+        <div class="kpi-sub">${items.length} Batches • ${uniqueIds} Unique Items</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Suppliers &amp; Role</div>
+        <div class="kpi-value">${uniqueVendors} Vendors</div>
+        <div class="kpi-sub">Pharmacy • General Store Items</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Stock Health</div>
+        <div class="kpi-value">${lowStockCount === 0 ? "Optimal" : `${lowStockCount} Low Qty`}</div>
+        <div class="kpi-sub">${lowStockCount > 0 ? "Batch with ≤ 5 units flagged" : "All visible batches > 5 units"}</div>
+      </div>
+    `;
+  }
+
+  function renderCardsView(items) {
+    if (!items.length) {
+      return `<div class="empty-state"><h3>No matching stock batches found</h3><p>Try clearing search or category filters.</p></div>`;
+    }
+
+    return `<div class="cards-grid">${items
+      .map((item) => {
+        const itemUrl = buildItemUrl(item.uid);
+        const qrSvg = buildQrSvg(itemUrl, `QR for ${item.itemName}`);
+        const qtyBadge =
+          item.availableQuantity <= 5
+            ? `<span class="badge badge-amber">Low Qty: ${item.availableQuantity}</span>`
+            : `<span class="badge badge-green">In Stock: ${item.availableQuantity}</span>`;
+        const expiryBadge = isTruncated(item.expiryDate)
+          ? `<span class="badge badge-slate" title="Truncated in PDF export">Exp: ########</span>`
+          : `<span class="badge badge-blue">Exp: ${escapeHtml(item.expiryDate)}</span>`;
+
+        return `
+          <article class="stock-card" data-uid="${escapeHtml(item.uid)}">
+            <div class="card-head">
+              <div class="card-visual ${getCategoryClass(item.subCategoryName)}" aria-hidden="true">
+                ${getCategorySvg(item.subCategoryName)}
+              </div>
+              <div class="card-title-wrap">
+                <div class="card-badges">
+                  <span class="badge badge-teal">${escapeHtml(item.subCategoryName.toUpperCase())}</span>
+                  ${qtyBadge}
+                  ${expiryBadge}
+                </div>
+                <h3 class="card-title">${escapeHtml(item.itemName)}</h3>
+                <div class="card-sub">Item ID: <strong>${escapeHtml(item.itemId)}</strong> • Mfr: ${escapeHtml(item.manufacturerName)}</div>
+              </div>
+            </div>
+
+            <div class="card-pricing">
+              <div>
+                <div class="metric-label">Unit MRP</div>
+                <div class="metric-val">${formatCurrency(item.mrp)}</div>
+              </div>
+              <div>
+                <div class="metric-label">Pur. Rate</div>
+                <div class="metric-val">${formatCurrency(item.rate)}</div>
+              </div>
+              <div>
+                <div class="metric-label">MRP Value</div>
+                <div class="metric-val highlight">${formatCurrency(item.mrpValue)}</div>
+              </div>
+            </div>
+
+            <div class="card-specs">
+              <div class="spec-item">
+                <div class="spec-k">Batch No</div>
+                <div class="spec-v tabular">${escapeHtml(item.batchNo)}</div>
+              </div>
+              <div class="spec-item">
+                <div class="spec-k">Invoice / Recv</div>
+                <div class="spec-v">${escapeHtml(item.invoiceNo)} • #${escapeHtml(item.receivingNo)}</div>
+              </div>
+              <div class="spec-item" style="grid-column: 1 / -1">
+                <div class="spec-k">Vendor (ID ${escapeHtml(item.vendorId)})</div>
+                <div class="spec-v" title="${escapeHtml(item.vendorName)}">${escapeHtml(item.vendorName)}</div>
+              </div>
+            </div>
+
+            <div class="card-qr-strip">
+              <div class="qr-thumb-box" data-open-item="${escapeHtml(item.uid)}" title="Click to enlarge QR &amp; view full showcase">
+                <div class="qr-thumb">${qrSvg}</div>
+                <div class="qr-thumb-meta">
+                  <strong>Scan Item QR</strong>
+                  Opens batch sheet
+                </div>
+              </div>
+              <div class="card-actions">
+                <button type="button" class="btn btn-sm btn-secondary" data-download-qr="${escapeHtml(item.uid)}" title="Download QR PNG">
+                  QR PNG
+                </button>
+                <button type="button" class="btn btn-sm btn-primary" data-open-item="${escapeHtml(item.uid)}">
+                  Details
+                </button>
+              </div>
+            </div>
+          </article>
+        `;
+      })
+      .join("")}</div>`;
+  }
+
+  function renderGroupedView(items) {
+    if (!items.length) {
+      return `<div class="empty-state"><h3>No matching products found</h3></div>`;
+    }
+
+    const groups = new Map();
+    items.forEach((item) => {
+      if (!groups.has(item.itemId)) {
+        groups.set(item.itemId, {
+          itemId: item.itemId,
+          itemName: item.itemName,
+          subCategoryName: item.subCategoryName,
+          manufacturerName: item.manufacturerName,
+          batches: [],
+          totalQty: 0,
+          totalMrpValue: 0
+        });
+      }
+      const g = groups.get(item.itemId);
+      g.batches.push(item);
+      g.totalQty += Number(item.availableQuantity || 0);
+      g.totalMrpValue += Number(item.mrpValue || 0);
+    });
+
+    return `<div class="grouped-list">${Array.from(groups.values())
+      .map((g) => {
+        return `
+          <div class="group-card">
+            <div class="group-header">
+              <div style="display:flex;align-items:center;gap:12px;">
+                <div class="card-visual ${getCategoryClass(g.subCategoryName)}">${getCategorySvg(g.subCategoryName)}</div>
+                <div>
+                  <div class="card-badges">
+                    <span class="badge badge-teal">${escapeHtml(g.subCategoryName.toUpperCase())}</span>
+                    <span class="badge badge-slate">Item ID: ${escapeHtml(g.itemId)}</span>
+                    <span class="badge badge-green">${g.batches.length} Batch${g.batches.length > 1 ? "es" : ""}</span>
+                  </div>
+                  <h3 style="margin:2px 0 0;font-size:1.1rem;">${escapeHtml(g.itemName)}</h3>
+                  <div class="card-sub">Manufacturer: ${escapeHtml(g.manufacturerName)}</div>
+                </div>
+              </div>
+              <div style="text-align:right;">
+                <div class="metric-label">Combined Stock • Valuation</div>
+                <div class="metric-val highlight tabular" style="font-size:1.15rem;">
+                  ${g.totalQty} Units • ${formatCurrency(g.totalMrpValue)}
+                </div>
+              </div>
+            </div>
+
+            <div class="group-batches">
+              ${g.batches
+                .map(
+                  (b) => `
+                  <div class="mini-batch">
+                    <div class="mini-batch-top">
+                      <strong>Batch: ${escapeHtml(b.batchNo)}</strong>
+                      <span class="badge ${b.availableQuantity <= 5 ? "badge-amber" : "badge-green"}">Qty: ${b.availableQuantity}</span>
+                    </div>
+                    <div style="font-size:0.8rem;color:var(--text-muted);">
+                      MRP: <strong>${formatCurrency(b.mrp)}</strong> • Rate: ${formatCurrency(b.rate)} • Val: <strong>${formatCurrency(b.mrpValue)}</strong>
+                    </div>
+                    <div style="font-size:0.78rem;color:var(--text-subtle);">
+                      Exp: ${isTruncated(b.expiryDate) ? "########" : escapeHtml(b.expiryDate)} • Inv: ${escapeHtml(b.invoiceNo)} • Recv #${escapeHtml(b.receivingNo)}
+                    </div>
+                    <div style="display:flex;gap:6px;margin-top:4px;">
+                      <button type="button" class="btn btn-xs btn-primary" data-open-item="${escapeHtml(b.uid)}">Open QR &amp; Details</button>
+                      <button type="button" class="btn btn-xs btn-secondary" data-download-qr="${escapeHtml(b.uid)}">QR PNG</button>
+                    </div>
+                  </div>
+                `
+                )
+                .join("")}
+            </div>
+          </div>
+        `;
+      })
+      .join("")}</div>`;
+  }
+
+  function renderTableView(items) {
+    if (!items.length) {
+      return `<div class="empty-state"><h3>No matching rows found</h3></div>`;
+    }
+
+    const presets = {
+      overview: [
+        { key: "itemId", label: "ItemId" },
+        { key: "itemName", label: "ItemName" },
+        { key: "batchNo", label: "BatchNo" },
+        { key: "availableQuantity", label: "AvailQty", num: true },
+        { key: "mrp", label: "MRP", num: true, money: true },
+        { key: "rate", label: "Rate", num: true, money: true },
+        { key: "mrpValue", label: "MRPValue", num: true, money: true },
+        { key: "expiryDate", label: "ExpiryDate", date: true },
+        { key: "subCategoryName", label: "SubCategory" },
+        { key: "invoiceNo", label: "InvoiceNo" },
+        { key: "vendorName", label: "VendorName" }
+      ],
+      all: [
+        { key: "reportType", label: "ReportType" },
+        { key: "vendorId", label: "VendorId" },
+        { key: "itemId", label: "ItemId" },
+        { key: "itemName", label: "ItemName" },
+        { key: "batchNo", label: "BatchNo" },
+        { key: "availableQuantity", label: "AvailableQuantity", num: true },
+        { key: "mrp", label: "MRP", num: true, money: true },
+        { key: "rate", label: "Rate", num: true, money: true },
+        { key: "mrpValue", label: "MRPValue", num: true, money: true },
+        { key: "expiryDate", label: "ExpiryDate", date: true },
+        { key: "categoryName", label: "CategoryName" },
+        { key: "subCategoryName", label: "SubCategoryName" },
+        { key: "manufacturerName", label: "ManufacturerName" },
+        { key: "itemDescription", label: "ItemDiscription" },
+        { key: "receivingNo", label: "RecevingNo" },
+        { key: "invoiceNo", label: "InvoiceNo" },
+        { key: "vendorName", label: "VendorName" },
+        { key: "invoiceDate", label: "InvoiceDate", date: true },
+        { key: "receivingDate", label: "ReceivingDate", date: true },
+        { key: "roleName", label: "RoleName" }
+      ]
+    };
+
+    const cols = presets[state.tablePreset] || presets.overview;
+
+    return `
+      <div class="table-shell">
+        <div class="table-controls">
+          <div style="font-size:0.84rem;font-weight:600;color:var(--text-muted);">
+            Unified Ledger (Pages 1 + 2 + 3 combined)
+          </div>
+          <div class="view-tabs">
+            <button type="button" class="view-tab ${state.tablePreset === "overview" ? "active" : ""}" data-preset="overview">Essential Columns</button>
+            <button type="button" class="view-tab ${state.tablePreset === "all" ? "active" : ""}" data-preset="all">All 20 PDF Columns</button>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table class="ledger-table">
+            <thead>
+              <tr>
+                <th>QR / Action</th>
+                ${cols.map((c) => `<th class="${c.num ? "num" : ""}">${escapeHtml(c.label)}</th>`).join("")}
+              </tr>
+            </thead>
+            <tbody>
+              ${items
+                .map((row) => {
+                  return `
+                    <tr>
+                      <td>
+                        <button type="button" class="btn btn-xs btn-primary" data-open-item="${escapeHtml(row.uid)}">QR / View</button>
+                      </td>
+                      ${cols
+                        .map((c) => {
+                          const raw = row[c.key];
+                          if (c.money) return `<td class="num">${formatCurrency(raw)}</td>`;
+                          if (c.date) return `<td>${formatDateCell(raw)}</td>`;
+                          if (c.num) return `<td class="num">${escapeHtml(raw)}</td>`;
+                          return `<td>${raw ? escapeHtml(raw) : '<span style="color:#94a3b8">—</span>'}</td>`;
+                        })
+                        .join("")}
+                    </tr>
+                  `;
+                })
+                .join("")}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderLabelsView(items) {
+    if (!items.length) {
+      return `<div class="empty-state"><h3>No items to print</h3></div>`;
+    }
+    return `
+      <div class="labels-toolbar no-print">
+        <div>
+          <strong>Printable QR Sticker Sheet</strong>
+          <div class="muted-text">Cut along dashed borders and stick onto medical shelf bins or carton boxes. Scanning opens the exact batch page.</div>
+        </div>
+        <button type="button" class="btn btn-primary" id="triggerPrintBtn">Print QR Labels</button>
+      </div>
+      <div class="labels-grid">
+        ${items
+          .map((item) => {
+            const url = buildItemUrl(item.uid);
+            const qrSvg = buildQrSvg(url, `Sticker QR ${item.itemName}`);
+            return `
+              <div class="qr-sticker">
+                <div class="sticker-qr">${qrSvg}</div>
+                <div class="sticker-info">
+                  <div class="sticker-tag">${escapeHtml(item.subCategoryName)} • ID ${escapeHtml(item.itemId)}</div>
+                  <div class="sticker-name">${escapeHtml(item.itemName)}</div>
+                  <div class="sticker-meta">
+                    <div><strong>Batch:</strong> ${escapeHtml(item.batchNo)} • <strong>Qty:</strong> ${item.availableQuantity}</div>
+                    <div><strong>MRP:</strong> ${formatCurrency(item.mrp)} • <strong>Exp:</strong> ${isTruncated(item.expiryDate) ? "########" : escapeHtml(item.expiryDate)}</div>
+                    <div><strong>Inv:</strong> ${escapeHtml(item.invoiceNo)} • <strong>Recv:</strong> #${escapeHtml(item.receivingNo)}</div>
+                  </div>
+                </div>
+              </div>
+            `;
+          })
+          .join("")}
+      </div>
+    `;
+  }
+
+  function renderCurrentView() {
+    renderKPIs();
+    document.getElementById("resultsMeta").textContent =
+      `Showing ${state.filteredItems.length} of ${state.items.length} batches`;
+
+    const container = document.getElementById("viewContainer");
+    if (state.view === "cards") {
+      container.innerHTML = renderCardsView(state.filteredItems);
+    } else if (state.view === "grouped") {
+      container.innerHTML = renderGroupedView(state.filteredItems);
+    } else if (state.view === "table") {
+      container.innerHTML = renderTableView(state.filteredItems);
+    } else if (state.view === "labels") {
+      container.innerHTML = renderLabelsView(state.filteredItems);
+    }
+  }
+
+  function applyFiltersAndRender() {
+    applyFilters();
+    renderCurrentView();
+    if (state.activeItemUid) {
+      const item = state.items.find((i) => i.uid === state.activeItemUid);
+      if (item) renderDetailModal(item, false);
+    }
+  }
+
+  // ---------- Modals & Deep-Linking ----------
+
+  function openModal(id) {
+    document.getElementById(id).classList.remove("hidden");
+    document.body.style.overflow = "hidden";
+  }
+
+  function closeModal(id) {
+    document.getElementById(id).classList.add("hidden");
+    const anyOpen = document.querySelectorAll(".modal-backdrop:not(.hidden)").length > 0;
+    if (!anyOpen) {
+      document.body.style.overflow = "";
+    }
+    if (id === "detailModal") {
+      state.activeItemUid = null;
+      syncUrlParam(null);
+    }
+    if (id === "scannerModal") {
+      stopCameraScanner();
+    }
+  }
+
+  function syncUrlParam(uid) {
+    if (window.location.protocol !== "http:" && window.location.protocol !== "https:") return;
+    const url = new URL(window.location.href);
+    if (uid) {
+      url.searchParams.set("item", uid);
+    } else {
+      url.searchParams.delete("item");
+    }
+    window.history.replaceState({}, "", url.toString());
+  }
+
+  function renderDetailModal(item, shouldOpen = true) {
+    state.activeItemUid = item.uid;
+    syncUrlParam(item.uid);
+
+    const itemUrl = buildItemUrl(item.uid);
+    const qrSvg = buildQrSvg(itemUrl, `QR for ${item.itemName}`);
+    const marginPerUnit = Number(item.mrp) - Number(item.rate);
+    const purchaseCost = Number(item.availableQuantity) * Number(item.rate);
+
+    document.getElementById("detailModalEyebrow").textContent =
+      `${item.reportType} • ${item.roleName} • ${item.categoryName}`;
+    document.getElementById("detailModalTitle").textContent = item.itemName;
+
+    const body = document.getElementById("detailModalBody");
+    body.innerHTML = `
+      <div class="detail-layout">
+        <div class="detail-panel">
+          <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;flex-wrap:wrap;">
+            <span class="badge badge-teal">${escapeHtml(item.subCategoryName.toUpperCase())}</span>
+            <span class="badge ${item.availableQuantity <= 5 ? "badge-amber" : "badge-green"}">Available Qty: ${item.availableQuantity}</span>
+            <span class="badge badge-slate">Item ID: ${escapeHtml(item.itemId)}</span>
+            <span class="badge badge-blue">Batch: ${escapeHtml(item.batchNo)}</span>
+          </div>
+
+          <div class="detail-kv-grid">
+            <div class="detail-kv-item">
+              <div class="spec-k">Unit MRP</div>
+              <div class="metric-val">${formatCurrency(item.mrp)}</div>
+            </div>
+            <div class="detail-kv-item">
+              <div class="spec-k">Purchase Rate</div>
+              <div class="metric-val">${formatCurrency(item.rate)}</div>
+            </div>
+            <div class="detail-kv-item">
+              <div class="spec-k">Total MRP Value</div>
+              <div class="metric-val highlight">${formatCurrency(item.mrpValue)}</div>
+            </div>
+            <div class="detail-kv-item">
+              <div class="spec-k">Total Cost / Unit Margin</div>
+              <div class="metric-val">${formatCurrency(purchaseCost)} <span style="font-size:0.75rem;color:var(--success)">(+${formatCurrency(marginPerUnit)}/u)</span></div>
+            </div>
+            <div class="detail-kv-item">
+              <div class="spec-k">Manufacturer</div>
+              <div class="spec-v">${escapeHtml(item.manufacturerName)}</div>
+            </div>
+            <div class="detail-kv-item">
+              <div class="spec-k">Receiving No / Invoice No</div>
+              <div class="spec-v">#${escapeHtml(item.receivingNo)} • ${escapeHtml(item.invoiceNo)}</div>
+            </div>
+            <div class="detail-kv-item">
+              <div class="spec-k">Expiry Date</div>
+              <div class="spec-v">${formatDateCell(item.expiryDate)}</div>
+            </div>
+            <div class="detail-kv-item">
+              <div class="spec-k">Invoice / Receiving Date</div>
+              <div class="spec-v">${formatDateCell(item.invoiceDate)} / ${formatDateCell(item.receivingDate)}</div>
+            </div>
+            <div class="detail-kv-item full">
+              <div class="spec-k">Supplier / Vendor (ID: ${escapeHtml(item.vendorId)})</div>
+              <div class="spec-v" style="white-space:normal;">${escapeHtml(item.vendorName)}</div>
+            </div>
+          </div>
+
+          <form class="detail-edit-box" id="detailEditForm">
+            <div style="font-size:0.8rem;font-weight:700;color:var(--text);">
+              Update Truncated Dates / Description (Saved in browser)
+            </div>
+            <div class="edit-row">
+              <div>
+                <label class="field-label" for="editExpiry">ExpiryDate</label>
+                <input type="text" id="editExpiry" class="input" style="width:100%;padding:6px 8px;font-size:0.82rem;" value="${escapeHtml(item.expiryDate)}" />
+              </div>
+              <div>
+                <label class="field-label" for="editInvDate">InvoiceDate</label>
+                <input type="text" id="editInvDate" class="input" style="width:100%;padding:6px 8px;font-size:0.82rem;" value="${escapeHtml(item.invoiceDate)}" />
+              </div>
+              <div>
+                <label class="field-label" for="editRecvDate">ReceivingDate</label>
+                <input type="text" id="editRecvDate" class="input" style="width:100%;padding:6px 8px;font-size:0.82rem;" value="${escapeHtml(item.receivingDate)}" />
+              </div>
+            </div>
+            <div style="display:flex;gap:8px;margin-top:10px;align-items:center;">
+              <input type="text" id="editDesc" class="input" style="flex:1;padding:6px 8px;font-size:0.82rem;" placeholder="Optional Item Description" value="${escapeHtml(item.itemDescription)}" />
+              <button type="submit" class="btn btn-sm btn-secondary">Save</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="detail-qr-card">
+          <div style="font-weight:700;font-size:0.95rem;">Scan to Open This Batch</div>
+          <div class="detail-qr-stage">${qrSvg}</div>
+          <div class="url-pill">${escapeHtml(itemUrl)}</div>
+          <div class="modal-actions-row">
+            <button type="button" class="btn btn-sm btn-primary" id="modalDownloadQrBtn">Download QR PNG</button>
+            <button type="button" class="btn btn-sm btn-secondary" id="modalCopyLinkBtn">Copy Link</button>
+          </div>
+          <p class="muted-text" style="font-size:0.76rem;">
+            Scanning this QR code opens this exact stock item showcase card immediately.
+          </p>
+        </div>
+      </div>
+    `;
+
+    document.getElementById("modalDownloadQrBtn").addEventListener("click", () => {
+      downloadQrPng(itemUrl, `QR-${item.itemId}-${item.batchNo}.png`, [
+        item.itemName,
+        `ID: ${item.itemId} | Batch: ${item.batchNo} | Qty: ${item.availableQuantity}`,
+        `MRP: ${formatCurrency(item.mrp)} | Vendor: ${item.vendorName}`
+      ]);
+    });
+
+    document.getElementById("modalCopyLinkBtn").addEventListener("click", () => {
+      copyToClipboard(itemUrl, "Item showcase link copied!");
+    });
+
+    document.getElementById("detailEditForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      saveItemEdit(item.uid, {
+        expiryDate: document.getElementById("editExpiry").value.trim() || "########",
+        invoiceDate: document.getElementById("editInvDate").value.trim() || "########",
+        receivingDate: document.getElementById("editRecvDate").value.trim() || "########",
+        itemDescription: document.getElementById("editDesc").value.trim()
+      });
+      showToast("Batch details updated locally");
+    });
+
+    if (shouldOpen) {
+      openModal("detailModal");
+    }
+  }
+
+  function openMasterQrModal() {
+    const base = getActiveBaseUrl();
+    document.getElementById("masterQrStage").innerHTML = buildQrSvg(base, "Medical Stock Report QR");
+    document.getElementById("masterQrUrlText").textContent = base;
+    openModal("masterQrModal");
+  }
+
+  // ---------- QR Resolution & Built-in Scanner ----------
+
+  function resolveScannedPayload(rawText) {
+    const text = String(rawText || "").trim();
+    if (!text) return null;
+
+    // 1. Check URL query parameter ?item=... or #item=...
+    try {
+      const parsed = new URL(text);
+      const qUid = parsed.searchParams.get("item");
+      if (qUid) {
+        const found = state.items.find((i) => i.uid.toLowerCase() === qUid.toLowerCase());
+        if (found) return { type: "item", item: found };
+      }
+      if (parsed.hash && parsed.hash.includes("item=")) {
+        const hashUid = new URLSearchParams(parsed.hash.replace(/^#/, "")).get("item");
+        const found = state.items.find((i) => i.uid.toLowerCase() === (hashUid || "").toLowerCase());
+        if (found) return { type: "item", item: found };
+      }
+      // If QR points to main showcase URL
+      if (parsed.pathname === "/" || parsed.pathname.endsWith("index.html")) {
+        return { type: "home", url: text };
+      }
+    } catch {
+      // Not a full URL; check query or direct code match below
+    }
+
+    const matchQuery = text.match(/item=([^&\s]+)/i);
+    if (matchQuery) {
+      const uid = decodeURIComponent(matchQuery[1]);
+      const found = state.items.find((i) => i.uid.toLowerCase() === uid.toLowerCase());
+      if (found) return { type: "item", item: found };
+    }
+
+    // 2. Direct match on uid, batchNo, or itemId
+    const lower = text.toLowerCase();
+    const direct =
+      state.items.find((i) => i.uid.toLowerCase() === lower) ||
+      state.items.find((i) => i.batchNo.toLowerCase() === lower) ||
+      state.items.find((i) => i.itemId.toLowerCase() === lower) ||
+      state.items.find((i) => i.invoiceNo.toLowerCase() === lower);
+
+    if (direct) return { type: "item", item: direct };
+
+    return null;
+  }
+
+  function handleDecodedQr(rawText) {
+    const resultEl = document.getElementById("scannerResultBanner");
+    const resolved = resolveScannedPayload(rawText);
+
+    if (resolved && resolved.type === "item") {
+      resultEl.className = "scanner-result";
+      resultEl.textContent = `Matched: ${resolved.item.itemName} (Batch ${resolved.item.batchNo}) — Opening...`;
+      resultEl.classList.remove("hidden");
+      setTimeout(() => {
+        closeModal("scannerModal");
+        renderDetailModal(resolved.item, true);
+      }, 350);
+      return;
+    }
+
+    if (resolved && resolved.type === "home") {
+      resultEl.className = "scanner-result";
+      resultEl.textContent = "Matched Main Medical Stock Showcase QR!";
+      resultEl.classList.remove("hidden");
+      setTimeout(() => closeModal("scannerModal"), 700);
+      return;
+    }
+
+    resultEl.className = "scanner-result error";
+    resultEl.textContent = `Decoded "${rawText}", but no matching stock batch was found.`;
+    resultEl.classList.remove("hidden");
+  }
+
+  async function startCameraScanner() {
+    const video = document.getElementById("scannerVideo");
+    const canvas = document.getElementById("scannerCanvas");
+    const placeholder = document.getElementById("scannerPlaceholder");
+    const statusMsg = document.getElementById("scannerStatusMsg");
+
+    stopCameraScanner();
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      placeholder.classList.remove("hidden");
+      statusMsg.textContent = "Camera API requires HTTPS or localhost. You can still upload a QR image below!";
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "environment" }
+      });
+      state.scannerStream = stream;
+      video.srcObject = stream;
+      await video.play();
+      placeholder.classList.add("hidden");
+
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      const tick = () => {
+        if (!state.scannerStream) return;
+        if (video.readyState === video.HAVE_ENOUGH_DATA) {
+          canvas.width = video.videoWidth;
+          canvas.height = video.videoHeight;
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          if (typeof window.jsQR === "function") {
+            const code = window.jsQR(imageData.data, imageData.width, imageData.height);
+            if (code && code.data) {
+              stopCameraScanner();
+              handleDecodedQr(code.data);
+              return;
+            }
+          }
+        }
+        state.scannerRafId = requestAnimationFrame(tick);
+      };
+      state.scannerRafId = requestAnimationFrame(tick);
+    } catch {
+      placeholder.classList.remove("hidden");
+      statusMsg.textContent = "Camera access denied or no webcam detected. Use 'Upload QR Image' or enter ID/Batch below.";
+    }
+  }
+
+  function stopCameraScanner() {
+    if (state.scannerRafId) {
+      cancelAnimationFrame(state.scannerRafId);
+      state.scannerRafId = null;
+    }
+    if (state.scannerStream) {
+      state.scannerStream.getTracks().forEach((t) => t.stop());
+      state.scannerStream = null;
+    }
+    const video = document.getElementById("scannerVideo");
+    if (video) video.srcObject = null;
+  }
+
+  function decodeQrImageFile(file) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement("canvas");
+        canvas.width = img.width;
+        canvas.height = img.height;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0);
+        const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        if (typeof window.jsQR !== "function") {
+          showToast("QR decoder unavailable");
+          return;
+        }
+        const code = window.jsQR(imageData.data, imageData.width, imageData.height);
+        if (code && code.data) {
+          handleDecodedQr(code.data);
+        } else {
+          const resultEl = document.getElementById("scannerResultBanner");
+          resultEl.className = "scanner-result error";
+          resultEl.textContent = "Could not detect a valid QR code in that image.";
+          resultEl.classList.remove("hidden");
+        }
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  }
+
+  // ---------- CSV Export ----------
+
+  function exportConsolidatedCsv() {
+    const headers = [
+      "ReportType",
+      "VendorId",
+      "ItemId",
+      "ItemName",
+      "BatchNo",
+      "AvailableQuantity",
+      "MRP",
+      "Rate",
+      "MRPValue",
+      "ExpiryDate",
+      "CategoryName",
+      "SubCategoryName",
+      "ManufacturerName",
+      "ItemDiscription",
+      "RecevingNo",
+      "InvoiceNo",
+      "VendorName",
+      "InvoiceDate",
+      "ReceivingDate",
+      "RoleName",
+      "QRShowcaseURL"
+    ];
+
+    const escapeCsv = (val) => {
+      const s = String(val ?? "");
+      if (s.includes(",") || s.includes('"') || s.includes("\n")) {
+        return `"${s.replace(/"/g, '""')}"`;
+      }
+      return s;
+    };
+
+    const rows = state.filteredItems.map((i) =>
+      [
+        i.reportType,
+        i.vendorId,
+        i.itemId,
+        i.itemName,
+        i.batchNo,
+        i.availableQuantity,
+        i.mrp,
+        i.rate,
+        i.mrpValue,
+        i.expiryDate,
+        i.categoryName,
+        i.subCategoryName,
+        i.manufacturerName,
+        i.itemDescription,
+        i.receivingNo,
+        i.invoiceNo,
+        i.vendorName,
+        i.invoiceDate,
+        i.receivingDate,
+        i.roleName,
+        buildItemUrl(i.uid)
+      ]
+        .map(escapeCsv)
+        .join(",")
+    );
+
+    const csvContent = [headers.join(","), ...rows].join("\r\n");
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "consolidated-medical-stock-report.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast("Consolidated 20-column CSV exported!");
+  }
+
+  // ---------- Deep-Link On Startup ----------
+
+  function checkInitialDeepLink() {
+    const params = new URLSearchParams(window.location.search);
+    const uid = params.get("item");
+    if (uid) {
+      const found = state.items.find((i) => i.uid.toLowerCase() === uid.toLowerCase());
+      if (found) {
+        renderDetailModal(found, true);
+        return;
+      }
+    }
+    if (window.location.hash && window.location.hash.includes("item=")) {
+      const hashUid = new URLSearchParams(window.location.hash.replace(/^#/, "")).get("item");
+      const found = state.items.find((i) => i.uid.toLowerCase() === (hashUid || "").toLowerCase());
+      if (found) {
+        renderDetailModal(found, true);
+      }
+    }
+  }
+
+  // ---------- Event Wiring ----------
+
+  function bindEvents() {
+    document.getElementById("brandHome").addEventListener("click", () => {
+      state.view = "cards";
+      state.search = "";
+      state.subCategory = "all";
+      state.vendorId = "all";
+      document.getElementById("searchInput").value = "";
+      document.getElementById("vendorFilter").value = "all";
+      document.querySelectorAll(".view-tab[data-view]").forEach((t) => {
+        t.classList.toggle("active", t.dataset.view === "cards");
+      });
+      populateFilterControls();
+      applyFiltersAndRender();
+    });
+
+    document.getElementById("searchInput").addEventListener("input", (e) => {
+      state.search = e.target.value;
+      applyFiltersAndRender();
+    });
+
+    document.getElementById("vendorFilter").addEventListener("change", (e) => {
+      state.vendorId = e.target.value;
+      applyFiltersAndRender();
+    });
+
+    document.getElementById("sortSelect").addEventListener("change", (e) => {
+      state.sort = e.target.value;
+      applyFiltersAndRender();
+    });
+
+    document.getElementById("categoryChips").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-subcat]");
+      if (!btn) return;
+      state.subCategory = btn.dataset.subcat;
+      document.querySelectorAll("#categoryChips .chip").forEach((c) => {
+        c.classList.toggle("active", c.dataset.subcat === state.subCategory);
+      });
+      applyFiltersAndRender();
+    });
+
+    document.querySelectorAll(".view-tab[data-view]").forEach((tab) => {
+      tab.addEventListener("click", () => {
+        state.view = tab.dataset.view;
+        document.querySelectorAll(".view-tab[data-view]").forEach((t) => {
+          const active = t === tab;
+          t.classList.toggle("active", active);
+          t.setAttribute("aria-selected", active ? "true" : "false");
+        });
+        renderCurrentView();
+      });
+    });
+
+    document.getElementById("printStickersQuickBtn").addEventListener("click", () => {
+      state.view = "labels";
+      document.querySelectorAll(".view-tab[data-view]").forEach((t) => {
+        t.classList.toggle("active", t.dataset.view === "labels");
+      });
+      renderCurrentView();
+      setTimeout(() => window.print(), 200);
+    });
+
+    document.getElementById("viewContainer").addEventListener("click", (e) => {
+      const openEl = e.target.closest("[data-open-item]");
+      if (openEl) {
+        const item = state.items.find((i) => i.uid === openEl.dataset.openItem);
+        if (item) renderDetailModal(item, true);
+        return;
+      }
+
+      const dlEl = e.target.closest("[data-download-qr]");
+      if (dlEl) {
+        const item = state.items.find((i) => i.uid === dlEl.dataset.downloadQr);
+        if (item) {
+          downloadQrPng(buildItemUrl(item.uid), `QR-${item.itemId}-${item.batchNo}.png`, [
+            item.itemName,
+            `ID: ${item.itemId} | Batch: ${item.batchNo} | Qty: ${item.availableQuantity}`,
+            `MRP: ${formatCurrency(item.mrp)} | Vendor: ${item.vendorName}`
+          ]);
+        }
+        return;
+      }
+
+      const presetBtn = e.target.closest("[data-preset]");
+      if (presetBtn) {
+        state.tablePreset = presetBtn.dataset.preset;
+        renderCurrentView();
+        return;
+      }
+
+      if (e.target.id === "triggerPrintBtn") {
+        window.print();
+      }
+    });
+
+    // Topbar & QR Hub actions
+    document.getElementById("openMasterQrBtn").addEventListener("click", openMasterQrModal);
+    document.getElementById("downloadMasterQrBtn").addEventListener("click", () => {
+      downloadQrPng(getActiveBaseUrl(), "MediVault-Stock-Report-QR.png", [
+        "MediVault Medical Stock Report",
+        "Pharmacy Inventory Showcase",
+        "Scan to browse all 8 stock batches"
+      ]);
+    });
+    document.getElementById("copyMasterQrUrlBtn").addEventListener("click", () => {
+      copyToClipboard(getActiveBaseUrl(), "Report URL copied!");
+    });
+
+    document.getElementById("exportCsvBtn").addEventListener("click", exportConsolidatedCsv);
+    document.getElementById("resetEditsBtn").addEventListener("click", resetAllEdits);
+
+    // QR Base URL Config
+    document.getElementById("toggleUrlConfigBtn").addEventListener("click", () => {
+      document.getElementById("qrConfigPanel").classList.toggle("hidden");
+    });
+
+    document.getElementById("copyHomeLinkBtn").addEventListener("click", () => {
+      copyToClipboard(getActiveBaseUrl(), "Showcase URL copied!");
+    });
+
+    document.getElementById("qrConfigForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const val = normalizeBaseUrl(document.getElementById("customBaseUrlInput").value);
+      state.customBaseUrl = val;
+      if (val) {
+        localStorage.setItem(STORAGE_BASE_URL_KEY, val);
+        showToast("Custom QR Base URL applied to all QR codes");
+      } else {
+        localStorage.removeItem(STORAGE_BASE_URL_KEY);
+        showToast("Switched to auto-detected URL");
+      }
+      updateQrBanner();
+      renderCurrentView();
+    });
+
+    document.getElementById("resetBaseUrlBtn").addEventListener("click", () => {
+      state.customBaseUrl = "";
+      localStorage.removeItem(STORAGE_BASE_URL_KEY);
+      document.getElementById("customBaseUrlInput").value = "";
+      updateQrBanner();
+      renderCurrentView();
+      showToast("QR Base URL reset to auto-detect");
+    });
+
+    // Scanner Modal
+    document.getElementById("openScannerBtn").addEventListener("click", () => {
+      document.getElementById("scannerResultBanner").classList.add("hidden");
+      openModal("scannerModal");
+      startCameraScanner();
+    });
+
+    document.getElementById("startCameraBtn").addEventListener("click", startCameraScanner);
+
+    document.getElementById("qrImageUpload").addEventListener("change", (e) => {
+      if (e.target.files && e.target.files[0]) {
+        decodeQrImageFile(e.target.files[0]);
+        e.target.value = "";
+      }
+    });
+
+    document.getElementById("manualLookupBtn").addEventListener("click", () => {
+      const val = document.getElementById("manualScanInput").value;
+      handleDecodedQr(val);
+    });
+
+    document.getElementById("manualScanInput").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        handleDecodedQr(e.target.value);
+      }
+    });
+
+    // Modal closing
+    document.querySelectorAll("[data-close-modal]").forEach((btn) => {
+      btn.addEventListener("click", () => closeModal(btn.dataset.closeModal));
+    });
+
+    document.querySelectorAll(".modal-backdrop").forEach((backdrop) => {
+      backdrop.addEventListener("click", (e) => {
+        if (e.target === backdrop) {
+          closeModal(backdrop.id);
+        }
+      });
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        document.querySelectorAll(".modal-backdrop:not(.hidden)").forEach((m) => closeModal(m.id));
+      }
+    });
+  }
+
+  // ---------- Boot ----------
+
+  function init() {
+    loadStockData();
+    populateFilterControls();
+    bindEvents();
+    applyFiltersAndRender();
+    updateQrBanner();
+    detectNetworkInfo();
+    checkInitialDeepLink();
+  }
+
+  init();
+})();
