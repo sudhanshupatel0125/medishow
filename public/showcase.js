@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  const STORAGE_EDITS_KEY = "medivault_stock_edits_v3";
+  const STORAGE_EDITS_KEY = "medivault_stock_edits_v4";
   const STORAGE_BASE_URL_KEY = "medivault_qr_base_url_v1";
   const LIVE_PRODUCTION_URL = "https://medicine-puce-ten.vercel.app";
 
@@ -539,18 +539,18 @@
     kpiGrid.innerHTML = `
       <button type="button" class="kpi-card clickable" data-eval="valuation" title="Click to view full valuation & margin breakdown">
         <div class="kpi-top-row">
-          <div class="kpi-label">Total MRP Valuation</div>
+          <div class="kpi-label">Total MRP Valuation (Per Pc)</div>
           <span class="kpi-open-pill">Details</span>
         </div>
         <div class="kpi-value" style="color:var(--primary)">${formatCurrency(totalMrpValue)}</div>
-        <div class="kpi-sub">Purchase Cost: ${formatCurrency(totalCost)}</div>
+        <div class="kpi-sub">Purchase Cost: ${formatCurrency(totalCost)} (10-Pc Pack ÷ 10)</div>
       </button>
       <button type="button" class="kpi-card clickable" data-eval="stock" title="Click to view stock & category breakdown">
         <div class="kpi-top-row">
           <div class="kpi-label">Available Stock</div>
           <span class="kpi-open-pill">Details</span>
         </div>
-        <div class="kpi-value">${totalUnits.toLocaleString("en-IN")} Units</div>
+        <div class="kpi-value">${totalUnits.toLocaleString("en-IN")} Pcs</div>
         <div class="kpi-sub">${items.length} Batches • ${uniqueIds} Unique Items</div>
       </button>
       <button type="button" class="kpi-card clickable" data-eval="vendors" title="Click to view GST vendors & all stock suppliers">
@@ -567,7 +567,7 @@
           <span class="kpi-open-pill">Details</span>
         </div>
         <div class="kpi-value">${lowStockCount === 0 ? "Optimal" : `${lowStockCount} Low Qty`}</div>
-        <div class="kpi-sub">${lowStockCount > 0 ? "Batches with ≤ 5 units flagged" : "All visible batches > 5 units"}</div>
+        <div class="kpi-sub">${lowStockCount > 0 ? "Batches with ≤ 5 pcs flagged" : "All visible batches > 5 pcs"}</div>
       </button>
     `;
   }
@@ -585,13 +585,13 @@
     const marginPct = totalMrp > 0 ? ((totalMargin / totalMrp) * 100).toFixed(1) : "0.0";
 
     if (evalType === "valuation") {
-      eyebrow.textContent = "Financial & Valuation Evaluation";
-      title.textContent = "MRP Valuation, Cost & Margin Breakdown";
+      eyebrow.textContent = "Per-Piece Financial & Valuation Evaluation (10-Pc Pack ÷ 10)";
+      title.textContent = "Per-Piece MRP Valuation, Cost & Margin Breakdown";
       const sorted = [...items].sort((a, b) => b.mrpValue - a.mrpValue);
       body.innerHTML = `
         <div class="eval-summary-grid">
           <div class="eval-stat">
-            <div class="kpi-label">Total MRP Value</div>
+            <div class="kpi-label">Total MRP Value (${totalUnits.toLocaleString("en-IN")} Pcs)</div>
             <div class="kpi-value" style="color:var(--primary);font-size:1.25rem;">${formatCurrency(totalMrp)}</div>
           </div>
           <div class="eval-stat">
@@ -603,16 +603,17 @@
             <div class="kpi-value" style="color:var(--success);font-size:1.25rem;">${formatCurrency(totalMargin)}</div>
           </div>
         </div>
-        <p class="muted-text" style="margin-bottom:10px;">Top batches sorted by MRP Value (${sorted.length} total — click any row to open details &amp; QR):</p>
+        <p class="muted-text" style="margin-bottom:10px;">Per-piece pricing applied (10-pc pack price ÷ 10). Sorted by MRP Value (${sorted.length} batches — click any row for details &amp; QR):</p>
         <div class="eval-table-wrap">
           <table class="ledger-table">
             <thead>
               <tr>
                 <th>ItemName</th>
                 <th>BatchNo</th>
-                <th class="num">Qty</th>
-                <th class="num">Rate</th>
-                <th class="num">MRP</th>
+                <th class="num">Qty (Pcs)</th>
+                <th class="num">Rate / Pc</th>
+                <th class="num">MRP / Pc</th>
+                <th class="num">10-Pc MRP</th>
                 <th class="num">Cost Value</th>
                 <th class="num">MRP Value</th>
                 <th class="num">Margin</th>
@@ -630,6 +631,7 @@
                       <td class="num">${i.availableQuantity}</td>
                       <td class="num">${formatCurrency(i.rate)}</td>
                       <td class="num">${formatCurrency(i.mrp)}</td>
+                      <td class="num" style="color:var(--text-subtle);">${formatCurrency(i.packMrp ?? i.mrp * 10)}</td>
                       <td class="num">${formatCurrency(cost)}</td>
                       <td class="num"><strong>${formatCurrency(i.mrpValue)}</strong></td>
                       <td class="num" style="color:var(--success);font-weight:700;">+${formatCurrency(margin)}</td>
@@ -965,11 +967,11 @@
 
             <div class="card-pricing">
               <div>
-                <div class="metric-label">Unit MRP</div>
+                <div class="metric-label">MRP / Pc</div>
                 <div class="metric-val">${formatCurrency(item.mrp)}</div>
               </div>
               <div>
-                <div class="metric-label">Pur. Rate</div>
+                <div class="metric-label">Rate / Pc</div>
                 <div class="metric-val">${formatCurrency(item.rate)}</div>
               </div>
               <div>
@@ -1719,20 +1721,20 @@
 
           <div class="detail-kv-grid">
             <div class="detail-kv-item">
-              <div class="spec-k">Unit MRP</div>
+              <div class="spec-k">MRP / Piece (10-Pc: ${formatCurrency(item.packMrp ?? item.mrp * 10)})</div>
               <div class="metric-val">${formatCurrency(item.mrp)}</div>
             </div>
             <div class="detail-kv-item">
-              <div class="spec-k">Purchase Rate</div>
+              <div class="spec-k">Pur. Rate / Piece (10-Pc: ${formatCurrency(item.packRate ?? item.rate * 10)})</div>
               <div class="metric-val">${formatCurrency(item.rate)}</div>
             </div>
             <div class="detail-kv-item">
-              <div class="spec-k">Total MRP Value</div>
+              <div class="spec-k">Total MRP Value (${item.availableQuantity} pcs)</div>
               <div class="metric-val highlight">${formatCurrency(item.mrpValue)}</div>
             </div>
             <div class="detail-kv-item">
-              <div class="spec-k">Total Cost / Unit Margin</div>
-              <div class="metric-val">${formatCurrency(purchaseCost)} <span style="font-size:0.75rem;color:var(--success)">(+${formatCurrency(marginPerUnit)}/u)</span></div>
+              <div class="spec-k">Total Cost / Margin per Pc</div>
+              <div class="metric-val">${formatCurrency(purchaseCost)} <span style="font-size:0.75rem;color:var(--success)">(+${formatCurrency(marginPerUnit)}/pc)</span></div>
             </div>
             <div class="detail-kv-item">
               <div class="spec-k">Manufacturer</div>
@@ -2108,9 +2110,11 @@
       "ItemName",
       "BatchNo",
       "AvailableQuantity",
-      "MRP",
-      "Rate",
-      "MRPValue",
+      "MRP_PerPc",
+      "Rate_PerPc",
+      "MRPValue_PerPc",
+      "PackMRP_10Pc",
+      "PackRate_10Pc",
       "ExpiryDate",
       "CategoryName",
       "SubCategoryName",
@@ -2144,6 +2148,8 @@
         i.mrp,
         i.rate,
         i.mrpValue,
+        i.packMrp ?? i.mrp * 10,
+        i.packRate ?? i.rate * 10,
         i.expiryDate,
         i.categoryName,
         i.subCategoryName,
@@ -2169,7 +2175,7 @@
     a.download = "consolidated-medical-stock-report.csv";
     a.click();
     URL.revokeObjectURL(url);
-    showToast("Consolidated 20-column CSV exported!");
+    showToast("Per-piece Stock Report CSV exported!");
   }
 
   // ---------- Deep-Link On Startup ----------
