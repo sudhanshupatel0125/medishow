@@ -30,6 +30,7 @@
     useLanInLocal: false,
     activeItemUid: null,
     activeVendorName: null,
+    activeLicense: false,
     scannerStream: null,
     scannerRafId: null
   };
@@ -225,6 +226,49 @@
     const base = getActiveBaseUrl();
     const separator = base.includes("?") ? "&" : "?";
     return `${base}${separator}vendor=${encodeURIComponent(vendorName)}`;
+  }
+
+  function getLicenseData() {
+    return (
+      window.PHARMACY_LICENSE_DATA || {
+        formCode: "FORM 19",
+        ruleRef: "[See rule 59 (2)]",
+        applicationTitle:
+          "Application for grant of a [licence to sell, stock, exhibit or offer for sale, or distribute] drugs other than those specified in Schedule X",
+        department: "Food Safety and Drug Administration, Uttar Pradesh",
+        portalLabel: "User Registration | Food Safety and Drug Administration",
+        portalUrl: "https://fsdaup.gov.in/OnlineLicensing/LicensingUser/CheckStatus.aspx",
+        storeName: "PUSHPA MEDICAL STORE",
+        applicantName: "REEMA DEVI",
+        saleMode: "Retail",
+        drugCategories: "Drugs other than those specified in Schedules C, C(1) and X",
+        premisesAddress: "Civile Line Road, Bharuhana, Sadar, Mirzapur, Uttar Pradesh - 231001",
+        premisesAddressRaw: ",,CIVILE LINE ROAD BHARUHANA ,SADAR, Mirzapur, Uttar Pradesh,231001",
+        qualifiedPersons: [
+          {
+            name: "preeti chaubey",
+            displayName: "Preeti Chaubey",
+            qualification: "B.Pharma",
+            workRole: "Pharmacist",
+            registrationNo: "55806"
+          }
+        ],
+        storageAccommodation: "Refrigerator : Provided, A.C. : Not Provided",
+        refrigerator: "Provided",
+        airConditioner: "Not Provided",
+        feePaid: "1500.00",
+        feeHead: "Head Of Treasury",
+        applicationDate: "04/12/2023",
+        statusTimestamp: "04/03/2024, 16:19",
+        signatureHindi: "रीमा देवी"
+      }
+    );
+  }
+
+  function buildLicenseUrl() {
+    const base = getActiveBaseUrl();
+    const separator = base.includes("?") ? "&" : "?";
+    return `${base}${separator}license=1`;
   }
 
   function buildQrSvg(text, title) {
@@ -533,6 +577,288 @@
   }
 
   // ---------- Rendering ----------
+
+  function renderLicenseVerificationCard(mode = "modal") {
+    const lic = getLicenseData();
+    const pharm = (lic.qualifiedPersons && lic.qualifiedPersons[0]) || {
+      name: "preeti chaubey",
+      displayName: "Preeti Chaubey",
+      qualification: "B.Pharma",
+      workRole: "Pharmacist",
+      registrationNo: "55806"
+    };
+
+    if (mode === "hero") {
+      return `
+        <div class="license-hero-card">
+          <div class="license-hero-main">
+            <div class="license-shield-badge" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                <path d="m9 12 2 2 4-4" />
+              </svg>
+            </div>
+            <div class="license-hero-text">
+              <div class="license-hero-badges">
+                <span class="badge badge-green">Licensed Pharmacy • ${escapeHtml(lic.formCode)} ${escapeHtml(lic.ruleRef)}</span>
+                <span class="badge badge-teal">FSDA Uttar Pradesh</span>
+                <span class="badge badge-slate">Reg. No: ${escapeHtml(pharm.registrationNo)}</span>
+              </div>
+              <div class="license-hero-title">
+                <strong>${escapeHtml(lic.storeName)}</strong>
+                <span>• Proprietor: ${escapeHtml(lic.applicantName)}</span>
+              </div>
+              <div class="license-hero-sub">
+                Pharmacist: <strong>${escapeHtml(pharm.displayName || pharm.name)} (${escapeHtml(pharm.qualification)})</strong>
+                • ${escapeHtml(lic.saleMode)}: ${escapeHtml(lic.drugCategories)}
+                • Premises: ${escapeHtml(lic.premisesAddress)}
+              </div>
+            </div>
+          </div>
+          <div class="license-hero-actions">
+            <button type="button" class="btn btn-sm btn-license" data-open-license-modal="1">View Official Form 19</button>
+            <button type="button" class="btn btn-sm btn-secondary" data-license-action="download-qr">License QR PNG</button>
+          </div>
+        </div>
+      `;
+    }
+
+    return `
+      <section class="license-inline-card" aria-label="Licensed Pharmacy &amp; Drug License">
+        <div class="license-inline-head">
+          <div class="license-inline-title-wrap">
+            <span class="license-inline-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                <path d="m9 12 2 2 4-4" />
+              </svg>
+            </span>
+            <div>
+              <div class="license-inline-eyebrow">Verified Pharmacy Drug License • ${escapeHtml(lic.formCode)} ${escapeHtml(lic.ruleRef)}</div>
+              <h3 class="license-inline-title">${escapeHtml(lic.storeName)} <span class="license-prop-tag">• ${escapeHtml(lic.applicantName)}</span></h3>
+            </div>
+          </div>
+          <button type="button" class="btn btn-xs btn-license" data-open-license-modal="1">
+            View Official Form 19 &amp; QR
+          </button>
+        </div>
+
+        <div class="license-inline-grid">
+          <div class="license-kv">
+            <span class="spec-k">Qualified Pharmacist</span>
+            <span class="spec-v">${escapeHtml(pharm.displayName || pharm.name)} (${escapeHtml(pharm.qualification)}) • Reg: <strong>${escapeHtml(pharm.registrationNo)}</strong></span>
+          </div>
+          <div class="license-kv">
+            <span class="spec-k">Licence Type &amp; Category</span>
+            <span class="spec-v">${escapeHtml(lic.saleMode)} — ${escapeHtml(lic.drugCategories)}</span>
+          </div>
+          <div class="license-kv">
+            <span class="spec-k">Special Storage</span>
+            <span class="spec-v">Refrigerator: <strong>${escapeHtml(lic.refrigerator)}</strong> • A.C.: ${escapeHtml(lic.airConditioner)}</span>
+          </div>
+          <div class="license-kv">
+            <span class="spec-k">Application Date &amp; Fee</span>
+            <span class="spec-v">${escapeHtml(lic.applicationDate)} • ₹${escapeHtml(lic.feePaid)} (${escapeHtml(lic.feeHead)})</span>
+          </div>
+          <div class="license-kv full">
+            <span class="spec-k">Licensed Premises (${escapeHtml(lic.department)})</span>
+            <span class="spec-v">${escapeHtml(lic.premisesAddress)}</span>
+          </div>
+        </div>
+
+        <details class="license-inline-details">
+          <summary>Preview Official Form 19 Document &amp; Signature</summary>
+          <div class="license-inline-doc-wrap">
+            ${renderOfficialForm19Html({ showQrCard: false, compact: true })}
+          </div>
+        </details>
+      </section>
+    `;
+  }
+
+  function renderOfficialForm19Html(options = {}) {
+    const { showQrCard = true, inModal = false, compact = false } = options;
+    const lic = getLicenseData();
+    const licenseUrl = buildLicenseUrl();
+    const qrSvg = showQrCard ? buildQrSvg(licenseUrl, `Drug License QR — ${lic.storeName}`) : "";
+    const persons = lic.qualifiedPersons || [];
+
+    const docHtml = `
+      <div class="form19-sheet ${compact ? "form19-compact" : ""}">
+        <div class="form19-meta-top">
+          <span>${escapeHtml(lic.statusTimestamp)}</span>
+          <span>${escapeHtml(lic.portalLabel)}</span>
+        </div>
+
+        <div class="form19-banner">
+          <div class="form19-code">${escapeHtml(lic.formCode)}</div>
+          <div class="form19-rule">${escapeHtml(lic.ruleRef)}</div>
+          <div class="form19-subtitle">${escapeHtml(lic.applicationTitle)}</div>
+        </div>
+
+        <div class="form19-body">
+          <p class="form19-clause">
+            1. I/We <u><strong>${escapeHtml(lic.applicantName)}</strong></u> of <u><strong>${escapeHtml(lic.storeName)}</strong></u> hereby apply for licence to sell by <u><strong>${escapeHtml(lic.saleMode)}</strong></u>
+            ${escapeHtml(lic.drugCategories)} <span class="form19-strike">and also to operate a pharmacy</span> on the premises situated at
+            <u><strong>${escapeHtml(lic.premisesAddressRaw)}</strong></u>
+          </p>
+
+          <p class="form19-clause">
+            2. The sale and dispensing of drugs will be made under the personal supervision of the qualified persons namely:-
+          </p>
+
+          <div class="form19-table-wrap">
+            <table class="form19-table">
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Qualification</th>
+                  <th>WorkRole</th>
+                  <th>Registration No</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${persons
+                  .map(
+                    (p) => `
+                  <tr>
+                    <td>${escapeHtml(p.name)}</td>
+                    <td>${escapeHtml(p.qualification)}</td>
+                    <td>${escapeHtml(p.workRole)}</td>
+                    <td><strong>${escapeHtml(p.registrationNo)}</strong></td>
+                  </tr>
+                `
+                  )
+                  .join("")}
+              </tbody>
+            </table>
+          </div>
+
+          <p class="form19-clause">
+            3. Categories of drugs to be sold &nbsp; <u><strong>${escapeHtml(lic.drugCategories)}</strong></u>
+          </p>
+
+          <p class="form19-clause">
+            4. Particulars for special storage accommodation &nbsp; <u><strong>${escapeHtml(lic.storageAccommodation)}</strong></u>
+          </p>
+
+          <p class="form19-clause">
+            5. A fee of rupees <u><strong>${escapeHtml(lic.feePaid)}</strong></u> has been credited to the Government account under the head of account <u><strong>${escapeHtml(lic.feeHead)}</strong></u>
+          </p>
+
+          <div class="form19-table-wrap">
+            <table class="form19-table form19-ownership-table">
+              <thead>
+                <tr>
+                  <th>Ownership Name</th>
+                  <th>Address</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>${escapeHtml(lic.applicantName)} (${escapeHtml(lic.storeName)})</td>
+                  <td>${escapeHtml(lic.premisesAddress)}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="form19-sign-row">
+            <div>
+              <span>Date : <u><strong>${escapeHtml(lic.applicationDate)}</strong></u></span>
+            </div>
+            <div class="form19-sign-block">
+              <div class="form19-sign-label">Signature</div>
+              <div class="form19-signature-ink" aria-label="Signature of Reema Devi">
+                <svg viewBox="0 0 210 56" class="signature-svg" role="img" aria-label="Reema Devi Signature">
+                  <path d="M12 22 C45 14, 118 10, 186 15" fill="none" stroke="#1e293b" stroke-width="2.1" stroke-linecap="round" />
+                  <path d="M22 21 C26 32, 18 40, 29 38 C36 37, 37 25, 38 20 M38 21 L38 42" fill="none" stroke="#1e293b" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" />
+                  <path d="M48 20 C48 29, 46 37, 48 41 M48 26 C55 24, 59 27, 57 34 C55 37, 50 36, 48 33 M63 18 L63 41" fill="none" stroke="#1e293b" stroke-width="2" stroke-linecap="round" />
+                  <path d="M74 20 L74 37 C74 33, 83 31, 86 27 M87 19 L87 42" fill="none" stroke="#1e293b" stroke-width="2" stroke-linecap="round" />
+                  <path d="M106 18 C100 22, 100 32, 108 32 C112 32, 114 38, 107 40 C101 41, 98 37, 102 34" fill="none" stroke="#1e293b" stroke-width="2" stroke-linecap="round" />
+                  <path d="M98 11 C104 11, 108 15, 111 19" fill="none" stroke="#1e293b" stroke-width="1.9" stroke-linecap="round" />
+                  <path d="M124 20 C118 25, 119 35, 128 35 C134 35, 136 27, 136 19 L136 41" fill="none" stroke="#1e293b" stroke-width="2" stroke-linecap="round" />
+                  <path d="M135 16 C140 8, 149 8, 150 18 L150 40" fill="none" stroke="#1e293b" stroke-width="2" stroke-linecap="round" />
+                  <path d="M26 46 C68 41, 132 38, 182 42" fill="none" stroke="#334155" stroke-width="1.5" stroke-linecap="round" opacity="0.85" />
+                </svg>
+                <div class="form19-sign-hindi">${escapeHtml(lic.signatureHindi)}</div>
+              </div>
+              <div class="form19-sign-name"><u><strong>${escapeHtml(lic.applicantName)}</strong></u></div>
+              <div class="form19-sign-addr"><u>${escapeHtml(lic.premisesAddressRaw)}</u></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="form19-meta-bottom">
+          <a href="${escapeHtml(lic.portalUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(lic.portalUrl)}</a>
+          <span>1/1</span>
+        </div>
+      </div>
+    `;
+
+    if (!showQrCard) {
+      return docHtml;
+    }
+
+    return `
+      <div class="verified-strip no-print">
+        <div class="verified-strip-left">
+          <span class="verified-icon" aria-hidden="true">&#10003;</span>
+          <div>
+            <strong>FSDA Uttar Pradesh • Form 19 Drug License Verified</strong>
+            <span>${escapeHtml(lic.storeName)} • Qualified Pharmacist: ${escapeHtml(persons[0]?.displayName || "Preeti Chaubey")} (Reg. No: ${escapeHtml(persons[0]?.registrationNo || "55806")})</span>
+          </div>
+        </div>
+        <div class="verified-strip-actions">
+          <button type="button" class="btn btn-xs btn-primary" data-license-action="print">Print Form 19</button>
+          ${
+            inModal
+              ? `<button type="button" class="btn btn-xs btn-secondary" data-license-action="browse-stock">Browse Stock</button>`
+              : `<button type="button" class="btn btn-xs btn-secondary" data-license-action="scan-qr">Scan QR</button>`
+          }
+        </div>
+      </div>
+
+      <div class="license-modal-layout">
+        <div class="license-doc-col">${docHtml}</div>
+
+        <div class="detail-qr-card no-print">
+          <div style="font-weight:700;font-size:0.95rem;">Scan for Drug License (Form 19)</div>
+          <div class="detail-qr-stage">${qrSvg}</div>
+          <div class="url-pill">${escapeHtml(licenseUrl)}</div>
+          <div class="modal-actions-row">
+            <button type="button" class="btn btn-sm btn-primary" data-license-action="download-qr">Download QR PNG</button>
+            <button type="button" class="btn btn-sm btn-secondary" data-license-action="copy-url">Copy Link</button>
+          </div>
+          <p class="muted-text" style="font-size:0.76rem;">
+            Also shown automatically whenever any Medicine or Vendor QR code is scanned from this portal.
+          </p>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderHeroLicenseBanner() {
+    const slot = document.getElementById("heroLicenseBanner");
+    if (!slot) return;
+    slot.innerHTML = renderLicenseVerificationCard("hero");
+  }
+
+  function renderLicenseView() {
+    return renderOfficialForm19Html({ showQrCard: true, inModal: false });
+  }
+
+  function printForm19License() {
+    document.body.classList.add("printing-license");
+    const cleanup = () => {
+      document.body.classList.remove("printing-license");
+    };
+    window.addEventListener("afterprint", cleanup, { once: true });
+    setTimeout(() => {
+      window.print();
+      setTimeout(cleanup, 1200);
+    }, 80);
+  }
 
   function renderKPIs() {
     const items = state.filteredItems;
@@ -1246,6 +1572,7 @@
                     <div><strong>Batch:</strong> ${escapeHtml(item.batchNo)} • <strong>Qty:</strong> ${item.availableQuantity}</div>
                     <div><strong>MRP:</strong> ${formatCurrency(item.mrp)} • <strong>Exp:</strong> ${escapeHtml(item.expiryDate || "—")}</div>
                     <div><strong>Inv:</strong> ${escapeHtml(item.invoiceNo || "—")} • <strong>Recv:</strong> ${item.receivingNo && item.receivingNo !== "0" ? "#" + escapeHtml(item.receivingNo) : "—"}</div>
+                    <div class="sticker-store">PUSHPA MEDICAL STORE • Reg: 55806</div>
                   </div>
                 </div>
               </div>
@@ -1490,7 +1817,8 @@
     const canonicalName = matchedInvoices[0].vendorName;
     state.activeItemUid = null;
     state.activeVendorName = canonicalName;
-    syncUrlParam(null, canonicalName);
+    state.activeLicense = false;
+    syncUrlParam(null, canonicalName, false);
 
     const vendorUrl = buildVendorUrl(canonicalName);
     const qrSvg = buildQrSvg(vendorUrl, `QR for ${canonicalName}`);
@@ -1580,6 +1908,8 @@
           </div>
         </div>
       </div>
+
+      ${renderLicenseVerificationCard("modal")}
     `;
 
     document.getElementById("vendorModalBrowseBtn").addEventListener("click", () => {
@@ -1613,6 +1943,7 @@
   }
 
   function renderCurrentView() {
+    renderHeroLicenseBanner();
     renderKPIs();
     const uniqueProducts = new Set(state.filteredItems.map((i) => i.itemId)).size;
     const uniqueVendors = new Set(state.filteredVendorInvoices.map((v) => v.vendorName)).size;
@@ -1624,6 +1955,8 @@
     const resultsMeta = document.getElementById("resultsMeta");
     if (state.view === "vendors") {
       resultsMeta.textContent = `Showing ${uniqueVendors} vendors (${state.filteredVendorInvoices.length} of ${state.vendorInvoices.length} GST invoices)`;
+    } else if (state.view === "license") {
+      resultsMeta.textContent = "FSDA Uttar Pradesh • Form 19 Drug License (PUSHPA MEDICAL STORE)";
     } else {
       resultsMeta.textContent = `Showing ${state.filteredItems.length} of ${state.items.length} batches`;
     }
@@ -1639,6 +1972,8 @@
       container.innerHTML = renderVendorsView(state.filteredVendorInvoices);
     } else if (state.view === "labels") {
       container.innerHTML = renderLabelsView(state.filteredItems);
+    } else if (state.view === "license") {
+      container.innerHTML = renderLicenseView();
     }
 
     hydrateLazyQrs(container, false);
@@ -1652,6 +1987,8 @@
       if (item) renderDetailModal(item, false);
     } else if (state.activeVendorName) {
       openVendorModal(state.activeVendorName, false);
+    } else if (state.activeLicense) {
+      openLicenseModal(false);
     }
   }
 
@@ -1671,33 +2008,38 @@
     if (id === "detailModal") {
       state.activeItemUid = null;
       state.activeVendorName = null;
-      syncUrlParam(null, null);
+      syncUrlParam(null, null, state.activeLicense);
+    }
+    if (id === "licenseModal") {
+      state.activeLicense = false;
+      syncUrlParam(state.activeItemUid, state.activeVendorName, false);
     }
     if (id === "scannerModal") {
       stopCameraScanner();
     }
   }
 
-  function syncUrlParam(uid, vendorName) {
+  function syncUrlParam(uid, vendorName, showLicense = false) {
     if (window.location.protocol !== "http:" && window.location.protocol !== "https:") return;
     const url = new URL(window.location.href);
+    url.searchParams.delete("item");
+    url.searchParams.delete("vendor");
+    url.searchParams.delete("license");
     if (uid) {
       url.searchParams.set("item", uid);
-      url.searchParams.delete("vendor");
     } else if (vendorName) {
       url.searchParams.set("vendor", vendorName);
-      url.searchParams.delete("item");
-    } else {
-      url.searchParams.delete("item");
-      url.searchParams.delete("vendor");
+    } else if (showLicense) {
+      url.searchParams.set("license", "1");
     }
     window.history.replaceState({}, "", url.toString());
   }
 
   function renderDetailModal(item, shouldOpen = true) {
     state.activeVendorName = null;
+    state.activeLicense = false;
     state.activeItemUid = item.uid;
-    syncUrlParam(item.uid, null);
+    syncUrlParam(item.uid, null, false);
 
     const itemUrl = buildItemUrl(item.uid);
     const qrSvg = buildQrSvg(itemUrl, `QR for ${item.itemName}`);
@@ -1828,6 +2170,8 @@
           </p>
         </div>
       </div>
+
+      ${renderLicenseVerificationCard("modal")}
     `;
 
     document.getElementById("modalScanAnotherBtn").addEventListener("click", () => {
@@ -1879,6 +2223,27 @@
     }
   }
 
+  function openLicenseModal(shouldOpen = true) {
+    const lic = getLicenseData();
+    state.activeItemUid = null;
+    state.activeVendorName = null;
+    state.activeLicense = true;
+    syncUrlParam(null, null, true);
+
+    document.getElementById("licenseModalEyebrow").textContent =
+      `${lic.department} • ${lic.formCode} ${lic.ruleRef}`;
+    document.getElementById("licenseModalTitle").textContent =
+      `${lic.storeName} — Drug License`;
+    document.getElementById("licenseModalBody").innerHTML = renderOfficialForm19Html({
+      showQrCard: true,
+      inModal: true
+    });
+
+    if (shouldOpen) {
+      openModal("licenseModal");
+    }
+  }
+
   function openMasterQrModal() {
     const base = getActiveBaseUrl();
     document.getElementById("masterQrStage").innerHTML = buildQrSvg(base, "Medical Stock Report QR");
@@ -1888,11 +2253,25 @@
 
   // ---------- QR Resolution & Built-in Scanner ----------
 
+  function isLicenseKeyword(lowerText) {
+    return (
+      lowerText === "license" ||
+      lowerText === "licence" ||
+      lowerText === "form 19" ||
+      lowerText === "form19" ||
+      lowerText === "55806" ||
+      lowerText.includes("pushpa medical") ||
+      lowerText.includes("reema devi") ||
+      lowerText.includes("preeti chaubey") ||
+      lowerText.includes("fsdaup.gov.in")
+    );
+  }
+
   function resolveScannedPayload(rawText) {
     const text = String(rawText || "").trim();
     if (!text) return null;
 
-    // 1. Check URL query parameters ?item=... or ?vendor=...
+    // 1. Check URL query parameters ?item=..., ?vendor=..., or ?license=1
     try {
       const parsed = new URL(text);
       const qUid = parsed.searchParams.get("item");
@@ -1907,10 +2286,19 @@
         );
         if (vMatch) return { type: "vendor", vendorName: vMatch.vendorName };
       }
+      if (parsed.searchParams.get("license")) {
+        return { type: "license" };
+      }
       if (parsed.hash && parsed.hash.includes("item=")) {
         const hashUid = new URLSearchParams(parsed.hash.replace(/^#/, "")).get("item");
         const found = findItemByUidOrAlias(hashUid);
         if (found) return { type: "item", item: found };
+      }
+      if (parsed.hash && parsed.hash.includes("license=")) {
+        return { type: "license" };
+      }
+      if (parsed.hostname.toLowerCase().includes("fsdaup.gov.in")) {
+        return { type: "license" };
       }
       if (parsed.pathname === "/" || parsed.pathname.endsWith("index.html")) {
         return { type: "home", url: text };
@@ -1935,8 +2323,17 @@
       if (vMatch) return { type: "vendor", vendorName: vMatch.vendorName };
     }
 
-    // 2. Direct & partial match on stock items
+    if (/license=([^&\s]+)/i.test(text)) {
+      return { type: "license" };
+    }
+
+    // 2. Check License keywords / Pharmacist Reg No
     const lower = text.toLowerCase();
+    if (isLicenseKeyword(lower)) {
+      return { type: "license" };
+    }
+
+    // 3. Direct & partial match on stock items
     const direct =
       state.items.find((i) => i.uid.toLowerCase() === lower) ||
       state.items.find((i) => i.batchNo.toLowerCase() === lower) ||
@@ -1947,7 +2344,7 @@
 
     if (direct) return { type: "item", item: direct };
 
-    // 3. Direct & partial match on GST vendors / GSTIN / GST invoices
+    // 4. Direct & partial match on GST vendors / GSTIN / GST invoices
     const vendorMatch =
       state.vendorInvoices.find((v) => v.invoiceNo.toLowerCase() === lower) ||
       state.vendorInvoices.find((v) => v.gstinNo.toLowerCase() === lower) ||
@@ -1987,6 +2384,17 @@
       return;
     }
 
+    if (resolved && resolved.type === "license") {
+      resultEl.className = "scanner-result";
+      resultEl.textContent = "Matched Drug License (Form 19 — PUSHPA MEDICAL STORE) — Opening...";
+      resultEl.classList.remove("hidden");
+      setTimeout(() => {
+        closeModal("scannerModal");
+        openLicenseModal(true);
+      }, 300);
+      return;
+    }
+
     if (resolved && resolved.type === "home") {
       resultEl.className = "scanner-result";
       resultEl.textContent = "Matched Main Medical Stock Showcase QR!";
@@ -1996,7 +2404,7 @@
     }
 
     resultEl.className = "scanner-result error";
-    resultEl.textContent = `Decoded "${rawText}", but no matching medicine/vendor was found.`;
+    resultEl.textContent = `Decoded "${rawText}", but no matching medicine/vendor/license was found.`;
     resultEl.classList.remove("hidden");
   }
 
@@ -2226,18 +2634,53 @@
         return;
       }
     }
+    if (params.get("license")) {
+      openLicenseModal(true);
+      return;
+    }
     if (params.get("scan") === "1") {
       document.getElementById("scannerResultBanner").classList.add("hidden");
       openModal("scannerModal");
       startCameraScanner();
       return;
     }
-    if (window.location.hash && window.location.hash.includes("item=")) {
-      const hashUid = new URLSearchParams(window.location.hash.replace(/^#/, "")).get("item");
-      const found = findItemByUidOrAlias(hashUid);
-      if (found) {
-        renderDetailModal(found, true);
+    if (window.location.hash) {
+      const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+      const hashUid = hashParams.get("item");
+      if (hashUid) {
+        const found = findItemByUidOrAlias(hashUid);
+        if (found) {
+          renderDetailModal(found, true);
+          return;
+        }
       }
+      if (hashParams.get("license")) {
+        openLicenseModal(true);
+      }
+    }
+  }
+
+  function handleLicenseAction(action) {
+    const lic = getLicenseData();
+    const pharm = (lic.qualifiedPersons && lic.qualifiedPersons[0]) || {};
+    const licenseUrl = buildLicenseUrl();
+
+    if (action === "download-qr") {
+      downloadQrPng(licenseUrl, "QR-PUSHPA-MEDICAL-STORE-FORM19-LICENSE.png", [
+        `${lic.storeName} (${lic.formCode})`,
+        `Proprietor: ${lic.applicantName} | Pharm: ${pharm.displayName || "Preeti Chaubey"}`,
+        `Reg No: ${pharm.registrationNo || "55806"} | FSDA UP`
+      ]);
+    } else if (action === "copy-url") {
+      copyToClipboard(licenseUrl, "Drug License showcase link copied!");
+    } else if (action === "print") {
+      printForm19License();
+    } else if (action === "browse-stock") {
+      closeModal("licenseModal");
+    } else if (action === "scan-qr") {
+      document.getElementById("scannerResultBanner").classList.add("hidden");
+      openModal("scannerModal");
+      startCameraScanner();
     }
   }
 
@@ -2248,6 +2691,18 @@
       const card = e.target.closest("[data-eval]");
       if (card) {
         openEvaluationModal(card.dataset.eval);
+      }
+    });
+
+    document.addEventListener("click", (e) => {
+      const openLicTrigger = e.target.closest("[data-open-license-modal]");
+      if (openLicTrigger) {
+        openLicenseModal(true);
+        return;
+      }
+      const licActionBtn = e.target.closest("[data-license-action]");
+      if (licActionBtn) {
+        handleLicenseAction(licActionBtn.dataset.licenseAction);
       }
     });
 
@@ -2435,11 +2890,12 @@
     });
 
     // Topbar & QR Hub actions
+    document.getElementById("openLicenseBtn").addEventListener("click", () => openLicenseModal(true));
     document.getElementById("openMasterQrBtn").addEventListener("click", openMasterQrModal);
     document.getElementById("downloadMasterQrBtn").addEventListener("click", () => {
       downloadQrPng(getActiveBaseUrl(), "MediVault-Stock-Report-QR.png", [
-        "MediVault Medical Stock Report",
-        "Pharmacy Inventory Showcase",
+        "PUSHPA MEDICAL STORE — MediVault",
+        "Form 19 Licensed Pharmacy | Stock Report",
         `Scan to browse all ${state.items.length} stock batches`
       ]);
     });

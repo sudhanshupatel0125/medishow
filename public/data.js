@@ -8213,3 +8213,41 @@ window.VENDOR_INVOICE_DATA = [
     "gstType": "CGST & SGST"
   }
 ];
+
+/**
+ * Pharmacy Drug License Record — Form 19 [See rule 59 (2)]
+ * Food Safety and Drug Administration (FSDA), Uttar Pradesh
+ */
+window.PHARMACY_LICENSE_DATA = {
+  formCode: "FORM 19",
+  ruleRef: "[See rule 59 (2)]",
+  applicationTitle:
+    "Application for grant of a [licence to sell, stock, exhibit or offer for sale, or distribute] drugs other than those specified in Schedule X",
+  department: "Food Safety and Drug Administration, Uttar Pradesh",
+  portalLabel: "User Registration | Food Safety and Drug Administration",
+  portalUrl: "https://fsdaup.gov.in/OnlineLicensing/LicensingUser/CheckStatus.aspx",
+  storeName: "PUSHPA MEDICAL STORE",
+  applicantName: "REEMA DEVI",
+  saleMode: "Retail",
+  drugCategories: "Drugs other than those specified in Schedules C, C(1) and X",
+  premisesAddress: "Civile Line Road, Bharuhana, Sadar, Mirzapur, Uttar Pradesh - 231001",
+  premisesAddressRaw: ",,CIVILE LINE ROAD BHARUHANA ,SADAR, Mirzapur, Uttar Pradesh,231001",
+  qualifiedPersons: [
+    {
+      name: "preeti chaubey",
+      displayName: "Preeti Chaubey",
+      qualification: "B.Pharma",
+      workRole: "Pharmacist",
+      registrationNo: "55806"
+    }
+  ],
+  storageAccommodation: "Refrigerator : Provided, A.C. : Not Provided",
+  refrigerator: "Provided",
+  airConditioner: "Not Provided",
+  feePaid: "1500.00",
+  feeHead: "Head Of Treasury",
+  applicationDate: "04/12/2023",
+  statusTimestamp: "04/03/2024, 16:19",
+  signatureHindi: "रीमा देवी"
+};
+

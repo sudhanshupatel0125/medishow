@@ -3,12 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MediVault | Medical Stock Report Showcase & QR Portal</title>
+  <title>MediVault | PUSHPA MEDICAL STORE — Stock Showcase &amp; Drug License QR Portal</title>
   <meta
     name="description"
-    content="Interactive Medical Stock Report Showcase with QR deep-linking, built-in QR scanner, consolidated 20-column ledger, and printable QR inventory labels."
+    content="Interactive Medical Stock Report Showcase for Pushpa Medical Store (Form 19 FSDA UP) with QR deep-linking, built-in QR scanner, consolidated 20-column ledger, and printable QR inventory labels."
   />
-  <link rel="stylesheet" href="styles.css?v=6" />
+  <link rel="stylesheet" href="styles.css?v=7" />
 </head>
 <body>
   <div class="app-shell">
@@ -23,8 +23,8 @@
             </svg>
           </div>
           <div>
-            <div class="brand-title">MediVault Stock Showcase</div>
-            <div class="brand-subtitle">Medical Stock Reports • Pharmacy Role</div>
+            <div class="brand-title">MediVault • Pushpa Medical Store</div>
+            <div class="brand-subtitle">Form 19 Licensed Pharmacy • Mirzapur, UP</div>
           </div>
         </div>
 
@@ -35,6 +35,14 @@
               <path d="M4 12h16" />
             </svg>
             <span>Scan QR</span>
+          </button>
+
+          <button type="button" class="btn btn-license" id="openLicenseBtn" title="View Form 19 Drug License &amp; Pharmacist Details">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="btn-icon">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+              <path d="m9 12 2 2 4-4" />
+            </svg>
+            <span>Drug License</span>
           </button>
 
           <button type="button" class="btn btn-secondary" id="openMasterQrBtn">
@@ -117,6 +125,10 @@
           </div>
         </div>
 
+        <div id="heroLicenseBanner" class="hero-license-slot">
+          <!-- Populated dynamically -->
+        </div>
+
         <div class="kpi-grid" id="kpiGrid">
           <!-- Populated dynamically -->
         </div>
@@ -170,6 +182,9 @@
             </button>
             <button type="button" class="view-tab" data-view="labels" role="tab" aria-selected="false">
               QR Label Sheet
+            </button>
+            <button type="button" class="view-tab" data-view="license" id="tabLicenseBtn" role="tab" aria-selected="false">
+              Drug License (Form 19)
             </button>
           </div>
         </div>
@@ -237,6 +252,24 @@
     </div>
   </div>
 
+  <!-- Pharmacy Drug License (Form 19) Modal -->
+  <div class="modal-backdrop hidden" id="licenseModal" role="dialog" aria-modal="true" aria-labelledby="licenseModalTitle">
+    <div class="modal modal-lg">
+      <div class="modal-header no-print">
+        <div>
+          <span class="modal-eyebrow" id="licenseModalEyebrow">FSDA Uttar Pradesh • Form 19 [See rule 59 (2)]</span>
+          <h2 id="licenseModalTitle">PUSHPA MEDICAL STORE — Drug License</h2>
+        </div>
+        <button type="button" class="icon-close" data-close-modal="licenseModal" aria-label="Close drug license">
+          &times;
+        </button>
+      </div>
+      <div class="modal-body" id="licenseModalBody">
+        <!-- Populated dynamically -->
+      </div>
+    </div>
+  </div>
+
   <!-- Master Report QR Modal -->
   <div class="modal-backdrop hidden no-print" id="masterQrModal" role="dialog" aria-modal="true" aria-labelledby="masterQrTitle">
     <div class="modal modal-sm">
@@ -251,7 +284,7 @@
       </div>
       <div class="modal-body center-stack">
         <p class="muted-text">
-          Scan this QR code on any mobile phone to open the complete Medical Stock Report Showcase.
+          Scan this QR code on any mobile phone to open the complete Medical Stock Report Showcase &amp; Drug License.
         </p>
         <div class="qr-stage" id="masterQrStage"></div>
         <div class="url-pill" id="masterQrUrlText"></div>
@@ -296,9 +329,9 @@
         </div>
 
         <div class="scanner-manual">
-          <label for="manualScanInput" class="field-label">Or paste QR text / Item ID / Batch No:</label>
+          <label for="manualScanInput" class="field-label">Or paste QR text / Item ID / Batch No / License:</label>
           <div class="manual-row">
-            <input type="text" id="manualScanInput" class="input" placeholder="e.g. 72354 or 1260781 or B29 TAB" />
+            <input type="text" id="manualScanInput" class="input" placeholder="e.g. 72354, 1260781, B29 TAB, or license" />
             <button type="button" class="btn btn-secondary" id="manualLookupBtn">Open</button>
           </div>
         </div>
@@ -313,7 +346,7 @@
 
   <script src="vendor/qrcode.js"></script>
   <script src="vendor/jsQR.js"></script>
-  <script src="data.js?v=6"></script>
-  <script src="showcase.js?v=6"></script>
+  <script src="data.js?v=7"></script>
+  <script src="showcase.js?v=7"></script>
 </body>
 </html>
